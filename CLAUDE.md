@@ -4,11 +4,27 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-API-only Rails 8.1 app (`config.api_only = true`, Ruby 4.0, SQLite) serving a JSON blog API under `/api/v1`: users, bearer-token auth, articles, and nested comments. No views besides mailer/PWA defaults. A Postman collection for manual testing lives in `postman/blog_api.postman_collection.json`.
+API-only Rails 8.1 app (`config.api_only = true`, Ruby 4.0, PostgreSQL 17) serving a JSON blog API under `/api/v1`: users, bearer-token auth, articles, and nested comments. No views besides mailer/PWA defaults. A Postman collection for manual testing lives in `postman/blog_api.postman_collection.json`.
+
+## Database
+
+PostgreSQL runs in Docker (`docker-compose.yml`, service `db`, `postgres:17`, port 5432, user/password `postgres`/`postgres`, named volume `postgres_data`). Rails itself runs directly on the host, not in Docker.
+
+- **`docker compose up -d` must be running before any Rails command that touches the database** (`db:*`, `test`, `server`, `runner`, `console`). If Docker Desktop isn't running, start it first. A connection-refused error on port 5432 means the container is down.
+- Databases: `blog_development`, `blog_test`. psql: `docker compose exec db psql -U postgres blog_development`
+- `config/database.yml`: dev/test read `DATABASE_HOST`/`DATABASE_PORT`/`DATABASE_USERNAME`/`DATABASE_PASSWORD` (defaults match the container); production uses `DATABASE_URL` only (Neon in deployment). Single database in production: no separate Solid Cache/Queue/Cable databases.
+- `db/seeds.rb` is idempotent (records are keyed by email / author+title / article+commenter+body) and aborts in production. Demo logins: `alice@`, `bob@`, `carol@example.com`, password `password123`.
+- On a fresh database `db:migrate` loads `db/schema.rb` instead of running migrations, so keep `schema.rb` dumped from PostgreSQL (foreign keys are `bigint`).
+- PostgreSQL rejects NUL bytes in strings, so `ApplicationController#reject_null_bytes` returns 400 for any param containing `\0`. Article pagination clamps `page` to `MAX_PAGE` so OFFSET can't overflow `bigint`.
+- `Gemfile.lock` lists both `x64-mingw-ucrt` (local Windows) and `x86_64-linux` (CI and the production Docker image). Keep both when updating gems.
 
 ## Commands
 
+On Windows run Rails as `ruby bin\rails ...` (PowerShell); the forms below are the POSIX equivalents.
+
+- Start the database first: `docker compose up -d`
 - Setup: `bin/setup` (`--skip-server` to skip starting it); server: `bin/dev` or `bin/rails server`
+- Seed: `bin/rails db:seed` (prints the demo accounts)
 - All tests: `bin/rails test` (CI uses `bin/rails db:test:prepare test`)
 - Single file: `bin/rails test test/controllers/api/v1/articles_controller_test.rb`
 - Single test: `bin/rails test test/models/article_test.rb:12` (line number) or `-n "/pattern/"`
@@ -16,7 +32,7 @@ API-only Rails 8.1 app (`config.api_only = true`, Ruby 4.0, SQLite) serving a JS
 - Security: `bin/brakeman --no-pager`, `bin/bundler-audit`
 - Full local CI (setup, lint, audits, tests, seed replant): `bin/ci` — steps defined in `config/ci.rb`
 
-Tests run in parallel only where `fork` exists; on Windows they run serially (thread parallelism is deliberately avoided because SQLite integration tests collide).
+Tests run in parallel only where `fork` exists (each worker gets its own `blog_test-N` database); on Windows they run serially. CI (`.github/workflows/ci.yml`) runs a `postgres:17` service container for the test job.
 
 ## Architecture
 
