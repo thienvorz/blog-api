@@ -1,11 +1,17 @@
-# Read about fixtures at https://api.rubyonrails.org/classes/ActiveRecord/FixtureSet.html
+public_on_alice:
+  article: alice_public
+  commenter: Carol
+  body: Nice post!
+  status: public
 
-one:
-  commenter: MyString
-  body: MyText
-  article: one
+private_on_alice:
+  article: alice_public
+  commenter: Dave
+  body: Hidden comment.
+  status: private
 
-two:
-  commenter: MyString
-  body: MyText
-  article: two
+on_bob:
+  article: bob_public
+  commenter: Carol
+  body: Hello Bob.
+  status: public

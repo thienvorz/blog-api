@@ -1,0 +1,114 @@
+require "test_helper"
+
+class Api::V1::CommentsControllerTest < ActionDispatch::IntegrationTest
+  setup do
+    @alice = users(:alice)
+    @bob = users(:bob)
+    @article = articles(:alice_public)
+  end
+
+  def comment_ids
+    json["comments"].map { |comment| comment["id"] }
+  end
+
+  # --- GET /api/v1/articles/:article_id/comments -----------------------------
+
+  test "index shows only public comments to non-authors" do
+    get api_v1_article_comments_path(@article), as: :json
+    assert_response :ok
+    assert_equal [ comments(:public_on_alice).id ], comment_ids
+    assert_equal %w[article_id body commenter created_at id status updated_at], json["comments"].first.keys.sort
+
+    get api_v1_article_comments_path(@article), headers: auth_headers(@bob), as: :json
+    assert_equal [ comments(:public_on_alice).id ], comment_ids
+  end
+
+  test "index shows all comments to the article's author" do
+    get api_v1_article_comments_path(@article), headers: auth_headers(@alice), as: :json
+    assert_response :ok
+    assert_equal [ comments(:public_on_alice).id, comments(:private_on_alice).id ].sort, comment_ids.sort
+  end
+
+  test "index returns 404 for a missing or hidden article" do
+    get api_v1_article_comments_path(article_id: 0), as: :json
+    assert_response :not_found
+
+    get api_v1_article_comments_path(articles(:alice_private)), as: :json
+    assert_response :not_found
+  end
+
+  # --- POST /api/v1/articles/:article_id/comments ----------------------------
+
+  test "create by a logged-in user returns 201" do
+    assert_difference "@article.comments.count", 1 do
+      post api_v1_article_comments_path(@article),
+           params: { comment: { commenter: "Bob", body: "Great read" } },
+           headers: auth_headers(@bob), as: :json
+    end
+    assert_response :created
+    assert_equal @article.id, json["article_id"]
+    assert_equal "public", json["status"]
+  end
+
+  test "create requires authentication" do
+    assert_no_difference "Comment.count" do
+      post api_v1_article_comments_path(@article), params: { comment: { commenter: "Anon", body: "Hi" } }, as: :json
+    end
+    assert_unauthorized
+  end
+
+  test "create returns 422 with field errors" do
+    post api_v1_article_comments_path(@article),
+         params: { comment: { commenter: "", body: "", status: "nope" } },
+         headers: auth_headers(@bob), as: :json
+
+    assert_response :unprocessable_content
+    assert_equal [ "can't be blank" ], json.dig("errors", "commenter")
+    assert_equal [ "can't be blank" ], json.dig("errors", "body")
+    assert_equal [ "is not included in the list" ], json.dig("errors", "status")
+  end
+
+  test "create returns 400 when the comment param is missing" do
+    post api_v1_article_comments_path(@article), params: { unrelated: "x" }, headers: auth_headers(@bob), as: :json
+    assert_response :bad_request
+    assert_equal [ "is missing" ], json.dig("errors", "comment")
+  end
+
+  test "create returns 404 for a missing article" do
+    post api_v1_article_comments_path(article_id: 0), params: { comment: { commenter: "B", body: "Hi" } }, headers: auth_headers(@bob), as: :json
+    assert_response :not_found
+  end
+
+  # --- DELETE /api/v1/articles/:article_id/comments/:id ----------------------
+
+  test "destroy by the article's author returns 204" do
+    assert_difference "Comment.count", -1 do
+      delete api_v1_article_comment_path(@article, comments(:public_on_alice)), headers: auth_headers(@alice), as: :json
+    end
+    assert_response :no_content
+    assert_empty response.body
+  end
+
+  test "destroy requires authentication" do
+    assert_no_difference "Comment.count" do
+      delete api_v1_article_comment_path(@article, comments(:public_on_alice)), as: :json
+    end
+    assert_unauthorized
+  end
+
+  test "destroy by a user who is not the article's author returns 403" do
+    assert_no_difference "Comment.count" do
+      delete api_v1_article_comment_path(@article, comments(:public_on_alice)), headers: auth_headers(@bob), as: :json
+    end
+    assert_response :forbidden
+    assert_equal [ "Only the article's author can delete its comments" ], json.dig("errors", "base")
+  end
+
+  test "destroy returns 404 when the comment belongs to a different article" do
+    assert_no_difference "Comment.count" do
+      delete api_v1_article_comment_path(@article, comments(:on_bob)), headers: auth_headers(@alice), as: :json
+    end
+    assert_response :not_found
+    assert_equal [ "not found" ], json.dig("errors", "comment")
+  end
+end
