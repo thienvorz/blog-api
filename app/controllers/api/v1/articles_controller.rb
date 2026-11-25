@@ -3,6 +3,9 @@ module Api
     class ArticlesController < ApplicationController
       DEFAULT_PER_PAGE = 10
       MAX_PER_PAGE = 100
+      # Keeps OFFSET within PostgreSQL's bigint range; a larger offset raises
+      # PG::NumericValueOutOfRange (a 500) instead of returning an empty page.
+      MAX_PAGE = 1_000_000
 
       before_action :authenticate_user!, only: %i[create update destroy]
       before_action :set_article, only: %i[show update destroy]
@@ -75,7 +78,7 @@ module Api
 
         def pagination_params
           page = params[:page].to_i
-          page = 1 if page < 1
+          page = page.clamp(1, MAX_PAGE)
           per_page = params[:per_page].to_i
           per_page = DEFAULT_PER_PAGE if per_page < 1
           [ page, [ per_page, MAX_PER_PAGE ].min ]

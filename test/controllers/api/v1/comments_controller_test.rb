@@ -68,6 +68,16 @@ class Api::V1::CommentsControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ "is not included in the list" ], json.dig("errors", "status")
   end
 
+  test "create returns 400 when a param contains a null byte" do
+    assert_no_difference "Comment.count" do
+      post api_v1_article_comments_path(@article),
+           params: { comment: { commenter: "Bob\u0000", body: "Hi" } },
+           headers: auth_headers(@bob), as: :json
+    end
+    assert_response :bad_request
+    assert_equal [ "contains invalid characters" ], json.dig("errors", "commenter")
+  end
+
   test "create returns 400 when the comment param is missing" do
     post api_v1_article_comments_path(@article), params: { unrelated: "x" }, headers: auth_headers(@bob), as: :json
     assert_response :bad_request

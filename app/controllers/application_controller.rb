@@ -16,7 +16,26 @@ class ApplicationController < ActionController::API
     render_errors({ base: [ error.message ] }, status: :forbidden)
   end
 
+  before_action :reject_null_bytes
+
   private
+    # PostgreSQL text cannot store NUL bytes: the pg driver raises ArgumentError
+    # ("string contains null byte"), which would surface as a 500. Reject such
+    # input up front as a 400 naming the offending param.
+    def reject_null_bytes
+      key = find_null_byte_param(params.to_unsafe_h)
+      render_errors({ key => [ "contains invalid characters" ] }, status: :bad_request) if key
+    end
+
+    # Returns the name of the innermost param whose value contains a NUL byte.
+    def find_null_byte_param(value, key = "base")
+      case value
+      when String then key if value.include?("\0")
+      when Hash then value.lazy.filter_map { |k, v| find_null_byte_param(v, k) }.first
+      when Array then value.lazy.filter_map { |v| find_null_byte_param(v, key) }.first
+      end
+    end
+
     # Resolves the user from "Authorization: Bearer <token>" (memoized).
     # Never fails the request; use #authenticate_user! to require login.
     def current_api_token

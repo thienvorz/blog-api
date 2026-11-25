@@ -72,6 +72,12 @@ class Api::V1::AuthTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized
   end
 
+  test "login with a null byte in the email returns 400, not 500" do
+    post api_v1_login_path, params: { email: "alice\u0000@example.com", password: "password123" }, as: :json
+    assert_response :bad_request
+    assert_equal [ "contains invalid characters" ], json.dig("errors", "email")
+  end
+
   test "login without a password returns 400" do
     post api_v1_login_path, params: { email: "alice@example.com" }, as: :json
     assert_response :bad_request

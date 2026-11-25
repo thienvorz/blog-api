@@ -54,6 +54,14 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
     assert_equal 100, json.dig("meta", "per_page")
   end
 
+  # Without the cap, OFFSET overflows PostgreSQL's bigint and raises a 500.
+  test "index caps huge page numbers and returns an empty page" do
+    get api_v1_articles_path, params: { page: "99999999999999999999" }
+    assert_response :ok
+    assert_equal [], ids
+    assert_equal Api::V1::ArticlesController::MAX_PAGE, json.dig("meta", "page")
+  end
+
   # --- GET /api/v1/articles/:id ----------------------------------------------
 
   test "show returns a public article to anyone" do
@@ -113,6 +121,17 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ "can't be blank" ], json.dig("errors", "title")
     assert_equal [ "is too short (minimum is 10 characters)" ], json.dig("errors", "body")
     assert_equal [ "is not included in the list" ], json.dig("errors", "status")
+  end
+
+  # PostgreSQL cannot store NUL bytes; the pg driver would raise (a 500).
+  test "create returns 400 when a param contains a null byte" do
+    assert_no_difference "Article.count" do
+      post api_v1_articles_path,
+           params: { article: { title: "a\u0000b", body: "Long enough body" } },
+           headers: auth_headers(@alice), as: :json
+    end
+    assert_response :bad_request
+    assert_equal({ "errors" => { "title" => [ "contains invalid characters" ] } }, json)
   end
 
   # Note: top-level JSON attributes such as {"title": ...} are auto-wrapped into
