@@ -4,9 +4,8 @@ require "rails/test_help"
 
 module ActiveSupport
   class TestCase
-    # Run tests in parallel with forked processes where available (Linux/macOS CI).
-    # Thread-based parallelism is not used: with SQLite, integration tests share
-    # one locked connection across threads and their transactions collide.
+    # Run tests in parallel with forked processes where available (Linux/macOS CI);
+    # each worker gets its own PostgreSQL database (blog_test-0, blog_test-1, ...).
     # Windows has no fork, so tests run serially there.
     parallelize(workers: :number_of_processors) if Process.respond_to?(:fork)
 
