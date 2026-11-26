@@ -1,7 +1,7 @@
 # Blog API
 
 API-only Rails 8.1 app (Ruby 4.0) serving a JSON blog API under `/api/v1`:
-users, bearer-token auth, articles and nested comments.
+users, bearer-token auth, articles written in Markdown, and nested comments.
 
 The database is **PostgreSQL 17, running in Docker** (see `docker-compose.yml`).
 Only the database runs in a container; Rails runs directly on your machine.
@@ -139,10 +139,10 @@ All under `/api/v1`. Authenticated endpoints need `Authorization: Bearer <token>
 | GET            | `/me`                                 | yes  | Your profile, including email                                |
 | PATCH/PUT      | `/me`                                 | yes  | `user[username, email, avatar, remove_avatar]`               |
 | PATCH          | `/me/password`                        | yes  | `current_password`, `password`, `password_confirmation`      |
-| GET            | `/users/:username`                    |      | Public profile + public articles (paginated). No email       |
-| GET            | `/articles`                           |      | `page`, `per_page` (default 10, max 100)                     |
-| GET            | `/articles/:id`                       |      |                                                              |
-| POST           | `/articles`                           | yes  | `article[title, body, status, cover_image]`                  |
+| GET            | `/users/:username`                    |      | Public profile + public articles (paginated, with `excerpt`). No email |
+| GET            | `/articles`                           |      | `page`, `per_page` (default 10, max 100). Items have `excerpt`, not `body` |
+| GET            | `/articles/:id`                       |      | Full raw Markdown `body`                                     |
+| POST           | `/articles`                           | yes  | `article[title, body, status, cover_image]`; `body` is Markdown, 10–50,000 characters |
 | PATCH/PUT      | `/articles/:id`                       | yes  | Author only. Also `article[remove_cover_image]`              |
 | DELETE         | `/articles/:id`                       | yes  | Author only                                                  |
 | GET            | `/articles/:article_id/comments`      |      |                                                              |
@@ -166,6 +166,30 @@ All under `/api/v1`. Authenticated endpoints need `Authorization: Bearer <token>
 - The email is only ever returned to its owner (signup, login, `GET /me`).
   Public profiles, article authors and comment authors never include it.
 
+### Article bodies (Markdown)
+
+**`body` is raw Markdown; the API never renders or sanitizes HTML — the
+frontend is responsible for safe rendering.**
+
+- `body` is stored and returned **exactly as the user typed it**, including
+  any inline HTML such as `<script>`. It must be 10–50,000 characters
+  (characters, not bytes); otherwise you get 422 with
+  `body: ["is too long (maximum is 50000 characters)"]` or `"is too short ..."`.
+- The single-article responses (`GET /articles/:id`, and the responses of
+  create and update) contain the full `body`.
+- Lists (`GET /articles`, `GET /users/:username`) contain an **`excerpt`
+  instead of `body`**, to keep responses small. Fetch the article by id to get
+  the body.
+- `excerpt` is **plain text**: Markdown syntax is stripped (heading, emphasis
+  and link text is kept; code blocks, images and HTML tags are removed),
+  whitespace is collapsed, and it is cut on a word boundary to at most 200
+  characters, ending in `…` when shortened. It is plain text, not sanitized
+  HTML, so display it as text (`{{ article.excerpt }}` in Vue), never with
+  `v-html`.
+- To display `body`, render the Markdown in the browser and sanitize the
+  resulting HTML before inserting it into the page (for example with a
+  Markdown renderer plus DOMPurify). The API does not do this for you.
+
 ### JSON shapes
 
 ```jsonc
@@ -178,11 +202,15 @@ All under `/api/v1`. Authenticated endpoints need `Authorization: Bearer <token>
 { "user": { "id": 1, "username": "alice", "avatar": null, "created_at": "..." },
   "articles": [ ... ], "meta": { "page": 1, "per_page": 10, "total_count": 1, "total_pages": 1 } }
 
-// An article
-{ "id": 8, "title": "...", "body": "...", "status": "public", "user_id": 1,
+// An article (GET /articles/:id, create, update): "body" is the raw Markdown
+{ "id": 8, "title": "...", "body": "# Hello\n\nSome **Markdown**...", "status": "public", "user_id": 1,
   "author": { "id": 1, "username": "alice", "avatar": { "thumb": "...", "tiny": "..." } },
   "cover_image": { "card": "/rails/active_storage/...", "detail": "/rails/active_storage/..." },
   "created_at": "...", "updated_at": "..." }
+
+// An article in a list (GET /articles, GET /users/:username): "excerpt" instead of "body"
+{ "id": 8, "title": "...", "excerpt": "Hello Some Markdown...", "status": "public", "user_id": 1,
+  "author": { ... }, "cover_image": { ... }, "created_at": "...", "updated_at": "..." }
 
 // A comment ("author" is null for old comments that predate user links)
 { "id": 3, "article_id": 8, "commenter": "bob", "body": "...", "status": "public",

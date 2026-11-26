@@ -289,9 +289,13 @@
             { "listen": "test", "script": { "type": "text/javascript", "exec": [
               "pm.test('200 OK', () => pm.response.to.have.status(200));",
               "pm.test('has pagination meta', () => pm.expect(pm.response.json().meta).to.have.keys('page','per_page','total_count','total_pages'));",
-              "pm.test('articles have author and cover_image', () => {",
+              "pm.test('articles have author, cover_image and a plain-text excerpt instead of the body', () => {",
               "  const article = pm.response.json().articles[0];",
-              "  if (article) pm.expect(article).to.include.keys('author', 'cover_image');",
+              "  if (article) {",
+              "    pm.expect(article).to.include.keys('author', 'cover_image', 'excerpt');",
+              "    pm.expect(article).to.not.have.property('body');",
+              "    pm.expect(article.excerpt).to.not.match(/<[a-z\\/!][^>]*>/i);",
+              "  }",
               "});"
             ] } }
           ],
@@ -324,7 +328,7 @@
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"article\": {\n    \"title\": \"Hello from Postman\",\n    \"body\": \"This body is long enough.\",\n    \"status\": \"public\"\n  }\n}" },
+            "body": { "mode": "raw", "raw": "{\n  \"article\": {\n    \"title\": \"Hello from Postman\",\n    \"body\": \"**Hello** from Postman, with [a link](https://example.com).\",\n    \"status\": \"public\"\n  }\n}" },
             "url": "{{baseUrl}}/articles"
           }
         },
@@ -401,7 +405,10 @@
           "name": "Show article",
           "event": [
             { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test('200 OK', () => pm.response.to.have.status(200));"
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('body is the raw Markdown, not rendered HTML', () => {",
+              "  pm.expect(pm.response.json().body).to.eql('**Hello** from Postman, with [a link](https://example.com).');",
+              "});"
             ] } }
           ],
           "request": { "method": "GET", "url": "{{baseUrl}}/articles/{{articleId}}" }
