@@ -24,6 +24,20 @@ class Like < ApplicationRecord
     find_by!(user: user, article: article)
   end
 
+  # The ids among +article_ids+ (an Array) that +user+ has liked, as a Set.
+  # One query for a whole page, answered from the unique [user_id, article_id]
+  # index; no query at all for a guest or an empty page.
+  def self.liked_article_ids(user, article_ids)
+    return Set.new if user.nil? || article_ids.empty?
+
+    where(user: user, article_id: article_ids).pluck(:article_id).to_set
+  end
+
+  # Whether +user+ (nil for a guest) has liked +article+.
+  def self.liked?(user, article)
+    liked_article_ids(user, [ article.id ]).include?(article.id)
+  end
+
   # Removes +user+'s like of +article+ if there is one (a no-op otherwise).
   # destroy_all, not delete_all, so model callbacks run.
   def self.unlike!(user, article)

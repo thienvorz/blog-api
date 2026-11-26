@@ -14,6 +14,8 @@ Rails.application.routes.draw do
       # The current user's own profile.
       resource :me, only: %i[show update], controller: "profiles"
       patch "me/password", to: "passwords#update", as: :me_password
+      # Which of the given articles the current user has liked (?article_ids=1,2,3).
+      get "me/likes", to: "my_likes#index", as: :me_likes
 
       # Public profiles, looked up case-insensitively by username.
       get "users/:username", to: "users#show", as: :user

@@ -13,7 +13,7 @@ module Api
 
         render json: {
           user: UserSerializer.profile(user),
-          articles: articles.with_attached_cover_image.map { |article| ArticleSerializer.list_item(article) },
+          articles: ArticleSerializer.list(articles.with_attached_cover_image, current_user),
           meta: meta
         }
       end

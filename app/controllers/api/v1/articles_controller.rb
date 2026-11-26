@@ -22,14 +22,14 @@ module Api
         meta[:query] = query if query
 
         render json: {
-          articles: articles.with_serialized_associations.map { |article| ArticleSerializer.list_item(article) },
+          articles: ArticleSerializer.list(articles.with_serialized_associations, current_user),
           meta: meta
         }
       end
 
       # GET /api/v1/articles/:id
       def show
-        render json: ArticleSerializer.call(@article)
+        render json: ArticleSerializer.call(@article, liked_by_me: Like.liked?(current_user, @article))
       end
 
       # POST /api/v1/articles
@@ -38,7 +38,8 @@ module Api
         article = current_user.articles.new(article_params)
 
         if article.save
-          render json: ArticleSerializer.call(article), status: :created, location: api_v1_article_url(article)
+          # Nobody can have liked an article that didn't exist a moment ago.
+          render json: ArticleSerializer.call(article, liked_by_me: false), status: :created, location: api_v1_article_url(article)
         else
           render_validation_errors(article)
         end
@@ -48,7 +49,7 @@ module Api
       # article[cover_image] replaces the image; article[remove_cover_image]=true removes it.
       def update
         if @article.update(article_params)
-          render json: ArticleSerializer.call(@article)
+          render json: ArticleSerializer.call(@article, liked_by_me: Like.liked?(current_user, @article))
         else
           render_validation_errors(@article)
         end

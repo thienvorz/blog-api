@@ -22,8 +22,16 @@ class Api::V1::UsersControllerTest < ActionDispatch::IntegrationTest
     get api_v1_user_path("alice"), as: :json
 
     article = json["articles"].first
-    assert_equal %w[author cover_image created_at excerpt id status title updated_at user_id], article.keys.sort
+    assert_equal %w[author comments_count cover_image created_at excerpt id liked_by_me likes_count status title updated_at user_id], article.keys.sort
     assert_equal "Intro A public article with a link.", article["excerpt"]
+  end
+
+  test "show sets liked_by_me for the signed-in viewer and false for guests" do
+    get api_v1_user_path("alice"), as: :json
+    assert_equal [ 1, 1, false ], json["articles"].first.values_at("likes_count", "comments_count", "liked_by_me")
+
+    get api_v1_user_path("alice"), headers: auth_headers(users(:bob)), as: :json
+    assert_equal [ 1, 1, true ], json["articles"].first.values_at("likes_count", "comments_count", "liked_by_me")
   end
 
   test "show never exposes the email, even to the profile's owner" do

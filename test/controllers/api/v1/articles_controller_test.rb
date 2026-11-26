@@ -34,7 +34,7 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "application/json", response.media_type
     assert_equal [ articles(:bob_public).id, articles(:alice_public).id ], ids
     assert_equal({ "page" => 1, "per_page" => 10, "total_count" => 2, "total_pages" => 1 }, json["meta"])
-    assert_equal %w[author cover_image created_at excerpt id status title updated_at user_id], json["articles"].first.keys.sort
+    assert_equal %w[author comments_count cover_image created_at excerpt id liked_by_me likes_count status title updated_at user_id], json["articles"].first.keys.sort
     assert_equal({ "id" => @bob.id, "username" => "Bob_Builder", "avatar" => nil }, json["articles"].first["author"])
     assert_nil json["articles"].first["cover_image"]
   end
@@ -114,7 +114,7 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
     get api_v1_article_path(article), as: :json
 
     assert_response :ok
-    assert_equal %w[author body cover_image created_at id status title updated_at user_id], json.keys.sort
+    assert_equal %w[author body comments_count cover_image created_at id liked_by_me likes_count status title updated_at user_id], json.keys.sort
     assert_equal MARKDOWN_BODY, json["body"]
   end
 
@@ -138,6 +138,56 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ "not found" ], json.dig("errors", "article")
   end
 
+  # --- likes_count, comments_count, liked_by_me -------------------------------
+  # Fixtures: bob likes alice_public; alice_public has 1 public and 1 private
+  # comment; bob_public has 1 public comment and no likes.
+
+  test "index includes the counters, and liked_by_me is false for guests" do
+    get api_v1_articles_path, as: :json
+
+    assert_equal({ "likes_count" => 1, "comments_count" => 1, "liked_by_me" => false },
+                 article_in_list(articles(:alice_public).id).slice("likes_count", "comments_count", "liked_by_me"))
+    assert_equal({ "likes_count" => 0, "comments_count" => 1, "liked_by_me" => false },
+                 article_in_list(articles(:bob_public).id).slice("likes_count", "comments_count", "liked_by_me"))
+  end
+
+  test "index sets liked_by_me per article for the signed-in user" do
+    get api_v1_articles_path, headers: auth_headers(@bob), as: :json
+    assert_equal true, article_in_list(articles(:alice_public).id)["liked_by_me"]
+    assert_equal false, article_in_list(articles(:bob_public).id)["liked_by_me"]
+
+    # Another user's like is not "mine".
+    get api_v1_articles_path, headers: auth_headers(@alice), as: :json
+    assert_equal false, article_in_list(articles(:alice_public).id)["liked_by_me"]
+  end
+
+  test "comments_count counts public comments only, even for the article's author" do
+    get api_v1_article_path(articles(:alice_public)), headers: auth_headers(@alice), as: :json
+    assert_equal 1, json["comments_count"]
+  end
+
+  test "show includes the counters and liked_by_me" do
+    get api_v1_article_path(articles(:alice_public)), as: :json
+    assert_equal [ 1, 1, false ], json.values_at("likes_count", "comments_count", "liked_by_me")
+
+    get api_v1_article_path(articles(:alice_public)), headers: auth_headers(@bob), as: :json
+    assert_equal [ 1, 1, true ], json.values_at("likes_count", "comments_count", "liked_by_me")
+  end
+
+  test "counts in the article JSON follow likes and comments" do
+    article = articles(:bob_public)
+    post api_v1_article_like_path(article), headers: auth_headers(@alice), as: :json
+    post api_v1_article_comments_path(article), params: { comment: { body: "Nice" } }, headers: auth_headers(@alice), as: :json
+
+    get api_v1_article_path(article), headers: auth_headers(@alice), as: :json
+    assert_equal [ 1, 2, true ], json.values_at("likes_count", "comments_count", "liked_by_me")
+
+    delete api_v1_article_like_path(article), headers: auth_headers(@alice), as: :json
+
+    get api_v1_articles_path, headers: auth_headers(@alice), as: :json
+    assert_equal [ 0, 2, false ], article_in_list(article.id).values_at("likes_count", "comments_count", "liked_by_me")
+  end
+
   # --- POST /api/v1/articles -------------------------------------------------
 
   test "create requires authentication" do
@@ -157,6 +207,7 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
     assert_equal @alice.id, json["user_id"]
     assert_equal "public", json["status"]
     assert_equal api_v1_article_url(json["id"]), response.headers["Location"]
+    assert_equal [ 0, 0, false ], json.values_at("likes_count", "comments_count", "liked_by_me")
   end
 
   test "create returns 422 with field errors" do

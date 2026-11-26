@@ -3,7 +3,7 @@ require "test_helper"
 # GET /api/v1/articles?q=... (full-text search, see Article.search).
 # Fixture articles contain none of the words searched for here.
 class Api::V1::ArticlesSearchTest < ActionDispatch::IntegrationTest
-  LIST_ITEM_KEYS = %w[author cover_image created_at excerpt id status title updated_at user_id].freeze
+  LIST_ITEM_KEYS = %w[author comments_count cover_image created_at excerpt id liked_by_me likes_count status title updated_at user_id].freeze
 
   setup do
     @alice = users(:alice)
