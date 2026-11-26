@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Blog API v1",
-    "description": "Rails blog JSON API. Run 'Sign up' (or 'Log in') first: it stores the token in the {{token}} collection variable, which every request sends as 'Authorization: Bearer {{token}}'. Create article / Create comment store {{articleId}} / {{commentId}} for the requests after them.",
+    "description": "Rails blog JSON API. Run the folders top to bottom (or the whole collection with the Runner).\n\n'Sign up' creates a fresh user ({{email}} / {{username}}) and stores the token in {{token}}, which every request sends as 'Authorization: Bearer {{token}}'. Later requests store ids and image URLs in collection variables for the requests after them.\n\nUPLOADS use Body > form-data with a field of type File (e.g. user[avatar], article[cover_image]). The file paths are relative to Postman's working directory: set Settings > General > Working directory to the Rails app folder (D:\\ROR\\blog) so test/fixtures/files/... resolves, or click 'Select Files' on the field and pick any JPEG/PNG/WebP yourself. Never set a Content-Type header on form-data requests: Postman adds it with the multipart boundary.\n\nImage URLs in responses are relative (/rails/active_storage/...); the 'Fetch ...' requests prefix them with {{origin}}.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -9,12 +9,19 @@
     "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
   },
   "variable": [
-    { "key": "baseUrl", "value": "http://localhost:3000/api/v1" },
+    { "key": "origin", "value": "http://localhost:3000" },
+    { "key": "baseUrl", "value": "{{origin}}/api/v1" },
     { "key": "email", "value": "" },
+    { "key": "username", "value": "" },
     { "key": "password", "value": "password123" },
+    { "key": "newPassword", "value": "newpassword123" },
     { "key": "token", "value": "" },
+    { "key": "otherToken", "value": "" },
     { "key": "articleId", "value": "" },
-    { "key": "commentId", "value": "" }
+    { "key": "coverArticleId", "value": "" },
+    { "key": "commentId", "value": "" },
+    { "key": "avatarThumb", "value": "" },
+    { "key": "coverCard", "value": "" }
   ],
   "item": [
     {
@@ -26,8 +33,12 @@
             {
               "listen": "prerequest",
               "script": { "type": "text/javascript", "exec": [
-                "// Fresh email each run so signup never hits 'has already been taken'",
-                "pm.collectionVariables.set('email', `user${Date.now()}@example.com`);"
+                "// Fresh email and username each run, so signup never hits 'has already been taken'.",
+                "// Usernames: 3-30 chars, letters/digits/underscore only.",
+                "const stamp = Date.now();",
+                "pm.collectionVariables.set('email', `user${stamp}@example.com`);",
+                "pm.collectionVariables.set('username', `user_${stamp}`);",
+                "pm.collectionVariables.set('password', 'password123');"
               ] }
             },
             {
@@ -36,6 +47,10 @@
                 "pm.test('201 Created', () => pm.response.to.have.status(201));",
                 "const body = pm.response.json();",
                 "pm.test('returns a token', () => pm.expect(body.token).to.be.a('string'));",
+                "pm.test('returns the username, no avatar yet', () => {",
+                "  pm.expect(body.user.username).to.eql(pm.collectionVariables.get('username'));",
+                "  pm.expect(body.user.avatar).to.eql(null);",
+                "});",
                 "pm.collectionVariables.set('token', body.token);"
               ] }
             }
@@ -44,7 +59,23 @@
             "auth": { "type": "noauth" },
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"user\": {\n    \"email\": \"{{email}}\",\n    \"password\": \"{{password}}\",\n    \"password_confirmation\": \"{{password}}\"\n  }\n}" },
+            "body": { "mode": "raw", "raw": "{\n  \"user\": {\n    \"username\": \"{{username}}\",\n    \"email\": \"{{email}}\",\n    \"password\": \"{{password}}\",\n    \"password_confirmation\": \"{{password}}\"\n  }\n}" },
+            "url": "{{baseUrl}}/signup"
+          }
+        },
+        {
+          "name": "Sign up - username taken, any case (422)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('422 Unprocessable', () => pm.response.to.have.status(422));",
+              "pm.test('username error', () => pm.expect(pm.response.json().errors.username).to.include('has already been taken'));"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"user\": {\n    \"username\": \"ALICE\",\n    \"email\": \"someone-new@example.com\",\n    \"password\": \"password123\"\n  }\n}" },
             "url": "{{baseUrl}}/signup"
           }
         },
@@ -85,6 +116,171 @@
       ]
     },
     {
+      "name": "Profile (/me)",
+      "item": [
+        {
+          "name": "Get my profile",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('has own email and username', () => {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body).to.have.keys('id', 'username', 'email', 'avatar', 'created_at');",
+              "  pm.expect(body.email).to.eql(pm.collectionVariables.get('email'));",
+              "});"
+            ] } }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/me" }
+        },
+        {
+          "name": "Update username (JSON)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.collectionVariables.set('username', `Renamed_${Date.now()}`);"
+              ] }
+            },
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('username changed (case kept)', () => pm.expect(pm.response.json().username).to.eql(pm.collectionVariables.get('username')));"
+            ] } }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"user\": {\n    \"username\": \"{{username}}\"\n  }\n}" },
+            "url": "{{baseUrl}}/me"
+          }
+        },
+        {
+          "name": "Upload avatar (form-data)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const avatar = pm.response.json().avatar;",
+              "pm.test('returns relative thumb and tiny URLs', () => {",
+              "  pm.expect(avatar).to.have.keys('thumb', 'tiny');",
+              "  pm.expect(avatar.thumb).to.match(/^\\/rails\\/active_storage\\//);",
+              "});",
+              "pm.collectionVariables.set('avatarThumb', avatar.thumb);"
+            ] } }
+          ],
+          "request": {
+            "method": "PATCH",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "user[avatar]", "type": "file", "src": "test/fixtures/files/avatar.png", "description": "Any JPEG/PNG/WebP up to 5 MB" }
+              ]
+            },
+            "url": "{{baseUrl}}/me"
+          }
+        },
+        {
+          "name": "Fetch avatar thumbnail (image)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('is an image', () => pm.expect(pm.response.headers.get('Content-Type')).to.match(/^image\\//));"
+            ] } }
+          ],
+          "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{origin}}{{avatarThumb}}" }
+        },
+        {
+          "name": "Upload avatar - not really an image (422)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "// A text file named .png: the server checks the real content, not the name.",
+              "pm.test('422 Unprocessable', () => pm.response.to.have.status(422));",
+              "pm.test('avatar error', () => pm.expect(pm.response.json().errors.avatar).to.include('must be a JPEG, PNG or WebP image'));"
+            ] } }
+          ],
+          "request": {
+            "method": "PATCH",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "user[avatar]", "type": "file", "src": "test/fixtures/files/not_an_image.png" }
+              ]
+            },
+            "url": "{{baseUrl}}/me"
+          }
+        },
+        {
+          "name": "Upload avatar - GIF not allowed (422)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('422 Unprocessable', () => pm.response.to.have.status(422));",
+              "pm.test('avatar error', () => pm.expect(pm.response.json().errors.avatar).to.include('must be a JPEG, PNG or WebP image'));"
+            ] } }
+          ],
+          "request": {
+            "method": "PATCH",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "user[avatar]", "type": "file", "src": "test/fixtures/files/image.gif" }
+              ]
+            },
+            "url": "{{baseUrl}}/me"
+          }
+        },
+        {
+          "name": "Update username - taken by another user (422)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('422 Unprocessable', () => pm.response.to.have.status(422));",
+              "pm.test('username error', () => pm.expect(pm.response.json().errors.username).to.include('has already been taken'));"
+            ] } }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"user\": {\n    \"username\": \"Bob\"\n  }\n}" },
+            "url": "{{baseUrl}}/me"
+          }
+        },
+        {
+          "name": "Remove avatar",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('avatar is null', () => pm.expect(pm.response.json().avatar).to.eql(null));"
+            ] } }
+          ],
+          "request": {
+            "method": "PATCH",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "user[remove_avatar]", "type": "text", "value": "true" }
+              ]
+            },
+            "url": "{{baseUrl}}/me"
+          }
+        },
+        {
+          "name": "Upload avatar again (for the next requests)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));"
+            ] } }
+          ],
+          "request": {
+            "method": "PATCH",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "user[avatar]", "type": "file", "src": "test/fixtures/files/photo.webp" }
+              ]
+            },
+            "url": "{{baseUrl}}/me"
+          }
+        }
+      ]
+    },
+    {
       "name": "Articles",
       "item": [
         {
@@ -92,7 +288,11 @@
           "event": [
             { "listen": "test", "script": { "type": "text/javascript", "exec": [
               "pm.test('200 OK', () => pm.response.to.have.status(200));",
-              "pm.test('has pagination meta', () => pm.expect(pm.response.json().meta).to.have.keys('page','per_page','total_count','total_pages'));"
+              "pm.test('has pagination meta', () => pm.expect(pm.response.json().meta).to.have.keys('page','per_page','total_count','total_pages'));",
+              "pm.test('articles have author and cover_image', () => {",
+              "  const article = pm.response.json().articles[0];",
+              "  if (article) pm.expect(article).to.include.keys('author', 'cover_image');",
+              "});"
             ] } }
           ],
           "request": {
@@ -109,11 +309,16 @@
           }
         },
         {
-          "name": "Create article",
+          "name": "Create article (JSON, no image)",
           "event": [
             { "listen": "test", "script": { "type": "text/javascript", "exec": [
               "pm.test('201 Created', () => pm.response.to.have.status(201));",
-              "pm.collectionVariables.set('articleId', pm.response.json().id);"
+              "const body = pm.response.json();",
+              "pm.test('author is you, no cover image', () => {",
+              "  pm.expect(body.author.username).to.eql(pm.collectionVariables.get('username'));",
+              "  pm.expect(body.cover_image).to.eql(null);",
+              "});",
+              "pm.collectionVariables.set('articleId', body.id);"
             ] } }
           ],
           "request": {
@@ -121,6 +326,75 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": { "mode": "raw", "raw": "{\n  \"article\": {\n    \"title\": \"Hello from Postman\",\n    \"body\": \"This body is long enough.\",\n    \"status\": \"public\"\n  }\n}" },
             "url": "{{baseUrl}}/articles"
+          }
+        },
+        {
+          "name": "Create article with cover image (form-data)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('201 Created', () => pm.response.to.have.status(201));",
+              "const body = pm.response.json();",
+              "pm.test('returns card and detail URLs', () => pm.expect(body.cover_image).to.have.keys('card', 'detail'));",
+              "pm.collectionVariables.set('coverArticleId', body.id);",
+              "pm.collectionVariables.set('coverCard', body.cover_image.card);"
+            ] } }
+          ],
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "article[title]", "type": "text", "value": "Article with a cover" },
+                { "key": "article[body]", "type": "text", "value": "This article has a cover image." },
+                { "key": "article[status]", "type": "text", "value": "public" },
+                { "key": "article[cover_image]", "type": "file", "src": "test/fixtures/files/cover.jpg", "description": "Any JPEG/PNG/WebP up to 5 MB" }
+              ]
+            },
+            "url": "{{baseUrl}}/articles"
+          }
+        },
+        {
+          "name": "Fetch cover card image (image)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('is an image', () => pm.expect(pm.response.headers.get('Content-Type')).to.match(/^image\\//));"
+            ] } }
+          ],
+          "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{origin}}{{coverCard}}" }
+        },
+        {
+          "name": "Replace cover image (form-data)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('new card URL', () => pm.expect(pm.response.json().cover_image.card).to.not.eql(pm.collectionVariables.get('coverCard')));"
+            ] } }
+          ],
+          "request": {
+            "method": "PATCH",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "article[cover_image]", "type": "file", "src": "test/fixtures/files/avatar.png" }
+              ]
+            },
+            "url": "{{baseUrl}}/articles/{{coverArticleId}}"
+          }
+        },
+        {
+          "name": "Remove cover image",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('cover_image is null', () => pm.expect(pm.response.json().cover_image).to.eql(null));"
+            ] } }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"article\": {\n    \"remove_cover_image\": true\n  }\n}" },
+            "url": "{{baseUrl}}/articles/{{coverArticleId}}"
           }
         },
         {
@@ -156,13 +430,18 @@
           "event": [
             { "listen": "test", "script": { "type": "text/javascript", "exec": [
               "pm.test('201 Created', () => pm.response.to.have.status(201));",
-              "pm.collectionVariables.set('commentId', pm.response.json().id);"
+              "const body = pm.response.json();",
+              "pm.test('author has username and tiny avatar URL', () => {",
+              "  pm.expect(body.author.username).to.eql(pm.collectionVariables.get('username'));",
+              "  pm.expect(body.author.avatar_url).to.match(/^\\/rails\\/active_storage\\//);",
+              "});",
+              "pm.collectionVariables.set('commentId', body.id);"
             ] } }
           ],
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"comment\": {\n    \"commenter\": \"Postman\",\n    \"body\": \"Nice article!\"\n  }\n}" },
+            "body": { "mode": "raw", "raw": "{\n  \"comment\": {\n    \"body\": \"Nice article!\"\n  }\n}" },
             "url": "{{baseUrl}}/articles/{{articleId}}/comments"
           }
         },
@@ -183,6 +462,138 @@
             ] } }
           ],
           "request": { "method": "DELETE", "url": "{{baseUrl}}/articles/{{articleId}}/comments/{{commentId}}" }
+        }
+      ]
+    },
+    {
+      "name": "Public profile",
+      "item": [
+        {
+          "name": "Get user by username (no email)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('profile has no email', () => {",
+              "  pm.expect(body.user).to.have.keys('id', 'username', 'avatar', 'created_at');",
+              "  pm.expect(pm.response.text()).to.not.include(pm.collectionVariables.get('email'));",
+              "});",
+              "pm.test('lists public articles with meta', () => {",
+              "  pm.expect(body.articles).to.be.an('array');",
+              "  pm.expect(body.meta).to.have.keys('page','per_page','total_count','total_pages');",
+              "});"
+            ] } }
+          ],
+          "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/users/{{username}}" }
+        },
+        {
+          "name": "Get demo user alice (case-insensitive)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('found alice', () => pm.expect(pm.response.json().user.username).to.eql('alice'));"
+            ] } }
+          ],
+          "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/users/ALICE" }
+        },
+        {
+          "name": "Unknown username (404)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('404 Not Found', () => pm.response.to.have.status(404));"
+            ] } }
+          ],
+          "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/users/nobody_here_123" }
+        }
+      ]
+    },
+    {
+      "name": "Password",
+      "item": [
+        {
+          "name": "Log in on a second device",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('otherToken', pm.response.json().token);"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}" },
+            "url": "{{baseUrl}}/login"
+          }
+        },
+        {
+          "name": "Change password - wrong current password (422)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('422 Unprocessable', () => pm.response.to.have.status(422));",
+              "pm.test('current_password error', () => pm.expect(pm.response.json().errors.current_password).to.include('is incorrect'));"
+            ] } }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"current_password\": \"not-my-password\",\n  \"password\": \"{{newPassword}}\",\n  \"password_confirmation\": \"{{newPassword}}\"\n}" },
+            "url": "{{baseUrl}}/me/password"
+          }
+        },
+        {
+          "name": "Change password",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "// Log in uses the new password from now on.",
+              "if (pm.response.code === 200) pm.collectionVariables.set('password', pm.collectionVariables.get('newPassword'));"
+            ] } }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"current_password\": \"{{password}}\",\n  \"password\": \"{{newPassword}}\",\n  \"password_confirmation\": \"{{newPassword}}\"\n}" },
+            "url": "{{baseUrl}}/me/password"
+          }
+        },
+        {
+          "name": "Second device was signed out (401)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('401 Unauthorized', () => pm.response.to.have.status(401));"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{otherToken}}", "type": "string" }] },
+            "method": "GET",
+            "url": "{{baseUrl}}/me"
+          }
+        },
+        {
+          "name": "This device still works",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));"
+            ] } }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/me" }
+        },
+        {
+          "name": "Log in with the new password",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('token', pm.response.json().token);"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}" },
+            "url": "{{baseUrl}}/login"
+          }
         }
       ]
     },
@@ -208,7 +619,7 @@
           "name": "Update someone else's article (403)",
           "event": [
             { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "// Article 1 belongs to the legacy placeholder user, not to you",
+              "// Article 1 belongs to the demo user alice, not to you",
               "pm.test('403 Forbidden', () => pm.response.to.have.status(403));"
             ] } }
           ],
@@ -235,6 +646,21 @@
           }
         },
         {
+          "name": "Cover image as a string, not a file (422)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('422 Unprocessable', () => pm.response.to.have.status(422));",
+              "pm.test('cover_image error', () => pm.expect(pm.response.json().errors.cover_image).to.include('must be a file uploaded as multipart/form-data'));"
+            ] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"article\": { \"title\": \"x\", \"body\": \"long enough body\", \"cover_image\": \"not-a-file\" }\n}" },
+            "url": "{{baseUrl}}/articles"
+          }
+        },
+        {
           "name": "Article not found (404)",
           "event": [
             { "listen": "test", "script": { "type": "text/javascript", "exec": [
@@ -256,6 +682,15 @@
             ] } }
           ],
           "request": { "method": "DELETE", "url": "{{baseUrl}}/articles/{{articleId}}" }
+        },
+        {
+          "name": "Delete article with cover",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('204 No Content', () => pm.response.to.have.status(204));"
+            ] } }
+          ],
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/articles/{{coverArticleId}}" }
         },
         {
           "name": "Log out",
