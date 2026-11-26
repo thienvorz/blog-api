@@ -16,6 +16,12 @@ module ActiveSupport
   end
 end
 
+# Uploaded files land in tmp/storage (the :test Disk service); start each run clean.
+Minitest.after_run do
+  root = ActiveStorage::Blob.services.fetch(:test).root
+  FileUtils.rm_rf(Dir.children(root).excluding(".keep").map { |entry| File.join(root, entry) }) if Dir.exist?(root)
+end
+
 module ApiTestHelpers
   def auth_headers(user_or_token)
     token = user_or_token.is_a?(User) ? ApiToken.issue!(user_or_token).token : user_or_token
@@ -25,6 +31,26 @@ module ApiTestHelpers
   def json
     response.parsed_body
   end
+
+  # A multipart upload of test/fixtures/files/<name>. +content_type+ is what the
+  # client *claims*; the app must not trust it. Binary mode matters on Windows:
+  # text mode would mangle the PNG signature (\r\n, and \x1A reads as EOF).
+  def upload(name, content_type = Marcel::MimeType.for(name: name))
+    fixture_file_upload(name, content_type, true)
+  end
+
+  # A file just over the 5 MB limit that starts with a valid PNG signature, so
+  # only the size check can reject it.
+  def oversized_png_upload
+    file = Tempfile.new([ "large", ".png" ], binmode: true)
+    file.write("\x89PNG\r\n\x1A\n".b)
+    file.write("\0" * (ImageAttachment::MAX_BYTE_SIZE - 8 + 1))
+    file.rewind
+    Rack::Test::UploadedFile.new(file.path, "image/png", true)
+  end
+
+  # Matches a relative Active Storage proxy path for a variant.
+  ACTIVE_STORAGE_VARIANT_PATH = %r{\A/rails/active_storage/representations/proxy/[^/]+/[^/]+/[^/]+\z}
 
   def assert_unauthorized
     assert_response :unauthorized

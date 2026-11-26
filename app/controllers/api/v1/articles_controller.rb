@@ -20,7 +20,7 @@ module Api
         articles = scope.order(created_at: :desc, id: :desc).offset((page - 1) * per_page).limit(per_page)
 
         render json: {
-          articles: articles.map { |article| ArticleSerializer.call(article) },
+          articles: articles.with_serialized_associations.map { |article| ArticleSerializer.call(article) },
           meta: {
             page: page,
             per_page: per_page,
@@ -36,6 +36,7 @@ module Api
       end
 
       # POST /api/v1/articles
+      # JSON, or multipart/form-data to include article[cover_image].
       def create
         article = current_user.articles.new(article_params)
 
@@ -47,6 +48,7 @@ module Api
       end
 
       # PATCH/PUT /api/v1/articles/:id
+      # article[cover_image] replaces the image; article[remove_cover_image]=true removes it.
       def update
         if @article.update(article_params)
           render json: ArticleSerializer.call(@article)
@@ -73,7 +75,8 @@ module Api
         end
 
         def article_params
-          params.require(:article).permit(:title, :body, :status)
+          attrs = params.require(:article).permit(:title, :body, :status, :cover_image, :remove_cover_image)
+          attachment_params(attrs, :cover_image)
         end
 
         def pagination_params

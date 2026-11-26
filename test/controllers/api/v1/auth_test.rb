@@ -9,9 +9,10 @@ class Api::V1::AuthTest < ActionDispatch::IntegrationTest
     end
 
     assert_response :created
-    assert_equal %w[created_at email id username], json["user"].keys.sort
+    assert_equal %w[avatar created_at email id username], json["user"].keys.sort
     assert_equal "new@example.com", json.dig("user", "email")
     assert_equal "New_User1", json.dig("user", "username")
+    assert_nil json.dig("user", "avatar")
     assert_equal "Bearer", json["token_type"]
     assert json["token"].present?
     assert json["expires_at"].present?

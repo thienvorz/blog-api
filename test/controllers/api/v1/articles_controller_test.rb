@@ -19,7 +19,9 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "application/json", response.media_type
     assert_equal [ articles(:bob_public).id, articles(:alice_public).id ], ids
     assert_equal({ "page" => 1, "per_page" => 10, "total_count" => 2, "total_pages" => 1 }, json["meta"])
-    assert_equal %w[body created_at id status title updated_at user_id], json["articles"].first.keys.sort
+    assert_equal %w[author body cover_image created_at id status title updated_at user_id], json["articles"].first.keys.sort
+    assert_equal({ "id" => @bob.id, "username" => "Bob_Builder", "avatar" => nil }, json["articles"].first["author"])
+    assert_nil json["articles"].first["cover_image"]
   end
 
   test "index for the author includes their private articles but never archived ones" do
@@ -140,6 +142,113 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
     post api_v1_articles_path, params: { unrelated: "x" }, headers: auth_headers(@alice), as: :json
     assert_response :bad_request
     assert_equal({ "errors" => { "article" => [ "is missing" ] } }, json)
+  end
+
+  # --- cover images (multipart/form-data) ------------------------------------
+
+  test "create accepts a cover image and returns relative URLs for both variants" do
+    post api_v1_articles_path,
+         params: { article: { title: "With cover", body: "Long enough body", cover_image: upload("cover.jpg") } },
+         headers: auth_headers(@alice)
+
+    assert_response :created
+    assert_equal %w[card detail], json["cover_image"].keys.sort
+    assert_match ACTIVE_STORAGE_VARIANT_PATH, json.dig("cover_image", "card")
+    assert_match ACTIVE_STORAGE_VARIANT_PATH, json.dig("cover_image", "detail")
+    assert_equal "image/jpeg", Article.find(json["id"]).cover_image.content_type
+  end
+
+  test "the cover image variant URLs serve resized images" do
+    post api_v1_articles_path,
+         params: { article: { title: "With cover", body: "Long enough body", cover_image: upload("cover.jpg") } },
+         headers: auth_headers(@alice)
+
+    urls = json["cover_image"]
+
+    { "card" => [ 800, 450 ], "detail" => [ 320, 180 ] }.each do |variant, size| # detail only shrinks
+      get urls.fetch(variant)
+
+      assert_response :ok
+      assert_equal "image/jpeg", response.media_type
+      image = Vips::Image.new_from_buffer(response.body, "")
+      assert_equal size, [ image.width, image.height ]
+    end
+  end
+
+  test "create rejects a cover image of the wrong type with 422 and saves nothing" do
+    [ upload("image.gif"), upload("not_an_image.png", "image/png") ].each do |file|
+      assert_no_difference [ "Article.count", "ActiveStorage::Blob.count" ] do
+        post api_v1_articles_path,
+             params: { article: { title: "T", body: "Long enough body", cover_image: file } },
+             headers: auth_headers(@alice)
+      end
+      assert_response :unprocessable_content
+      assert_equal({ "errors" => { "cover_image" => [ "must be a JPEG, PNG or WebP image" ] } }, json)
+    end
+  end
+
+  test "create rejects a cover image over 5 MB with 422, alongside other field errors" do
+    assert_no_difference [ "Article.count", "ActiveStorage::Blob.count" ] do
+      post api_v1_articles_path,
+           params: { article: { title: "", body: "Long enough body", cover_image: oversized_png_upload } },
+           headers: auth_headers(@alice)
+    end
+    assert_response :unprocessable_content
+    assert_equal({ "title" => [ "can't be blank" ], "cover_image" => [ "must be 5 MB or smaller" ] }, json["errors"])
+  end
+
+  test "create rejects a cover image that is not a file upload" do
+    post api_v1_articles_path,
+         params: { article: { title: "T", body: "Long enough body", cover_image: "some-signed-id" } },
+         headers: auth_headers(@alice), as: :json
+    assert_response :unprocessable_content
+    assert_equal({ "errors" => { "cover_image" => [ "must be a file uploaded as multipart/form-data" ] } }, json)
+  end
+
+  test "update replaces the cover image, and remove_cover_image removes it" do
+    article = articles(:alice_public)
+    article.cover_image.attach(io: file_fixture("cover.jpg").open, filename: "cover.jpg")
+
+    patch api_v1_article_path(article), params: { article: { cover_image: upload("avatar.png") } }, headers: auth_headers(@alice)
+    assert_response :ok
+    assert_equal "avatar.png", article.reload.cover_image.filename.to_s
+
+    patch api_v1_article_path(article), params: { article: { title: "Same image" } }, headers: auth_headers(@alice), as: :json
+    assert_response :ok
+    assert article.reload.cover_image.attached?
+
+    patch api_v1_article_path(article), params: { article: { remove_cover_image: true } }, headers: auth_headers(@alice), as: :json
+    assert_response :ok
+    assert_nil json["cover_image"]
+    assert_not article.reload.cover_image.attached?
+  end
+
+  test "update rejects an invalid cover image and keeps the current one" do
+    article = articles(:alice_public)
+    article.cover_image.attach(io: file_fixture("cover.jpg").open, filename: "cover.jpg")
+
+    patch api_v1_article_path(article), params: { article: { cover_image: upload("image.gif") } }, headers: auth_headers(@alice)
+
+    assert_response :unprocessable_content
+    assert_equal "cover.jpg", article.reload.cover_image.filename.to_s
+  end
+
+  test "another user cannot change the cover image" do
+    patch api_v1_article_path(articles(:alice_public)), params: { article: { cover_image: upload("avatar.png") } }, headers: auth_headers(@bob)
+    assert_response :forbidden
+    assert_not articles(:alice_public).reload.cover_image.attached?
+  end
+
+  test "show includes the author with avatar URLs" do
+    @alice.avatar.attach(io: file_fixture("avatar.png").open, filename: "avatar.png")
+
+    get api_v1_article_path(articles(:alice_public)), as: :json
+
+    assert_equal %w[avatar id username], json["author"].keys.sort
+    assert_equal "alice", json.dig("author", "username")
+    assert_match ACTIVE_STORAGE_VARIANT_PATH, json.dig("author", "avatar", "thumb")
+    assert_match ACTIVE_STORAGE_VARIANT_PATH, json.dig("author", "avatar", "tiny")
+    assert_not json["author"].key?("email")
   end
 
   # --- PATCH /api/v1/articles/:id --------------------------------------------

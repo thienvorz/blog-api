@@ -1,10 +1,17 @@
 class User < ApplicationRecord
+  include ImageAttachment
+
   USERNAME_FORMAT = /\A[A-Za-z0-9_]+\z/
 
   has_secure_password
 
   has_many :articles, dependent: :destroy
   has_many :api_tokens, dependent: :delete_all
+
+  has_one_attached_image :avatar, variants: {
+    thumb: { resize_to_fill: [ 128, 128 ] },
+    tiny: { resize_to_fill: [ 40, 40 ] } # next to comments
+  }
 
   normalizes :email, with: ->(email) { email.strip.downcase }
   # Case is kept for display; uniqueness ignores it (unique index on lower(username)).

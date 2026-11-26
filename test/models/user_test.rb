@@ -42,4 +42,14 @@ class UserTest < ActiveSupport::TestCase
     assert_equal users(:bob), User.find_by_username!("BOB_BUILDER")
     assert_raises(ActiveRecord::RecordNotFound) { User.find_by_username!("nobody") }
   end
+
+  test "an avatar is optional and validated like every upload" do
+    user = users(:alice)
+    user.avatar.attach(io: file_fixture("photo.webp").open, filename: "photo.webp")
+    assert user.avatar.attached?
+
+    user.avatar = { io: file_fixture("image.gif").open, filename: "image.gif" }
+    assert_not user.valid?
+    assert_equal [ "must be a JPEG, PNG or WebP image" ], user.errors[:avatar]
+  end
 end
