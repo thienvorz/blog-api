@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Blog API v1",
-    "description": "Rails blog JSON API. Run the folders top to bottom (or the whole collection with the Runner).\n\n'Sign up' creates a fresh user ({{email}} / {{username}}) and stores the token in {{token}}, which every request sends as 'Authorization: Bearer {{token}}'. Later requests store ids and image URLs in collection variables for the requests after them.\n\nUPLOADS use Body > form-data with a field of type File (e.g. user[avatar], article[cover_image]). The file paths are relative to Postman's working directory: set Settings > General > Working directory to the Rails app folder (D:\\ROR\\blog) so test/fixtures/files/... resolves, or click 'Select Files' on the field and pick any JPEG/PNG/WebP yourself. Never set a Content-Type header on form-data requests: Postman adds it with the multipart boundary.\n\nImage URLs in responses are relative (/rails/active_storage/...); the 'Fetch ...' requests prefix them with {{origin}}.",
+    "description": "Rails blog JSON API. Run the folders top to bottom (or the whole collection with the Runner).\n\n'Sign up' creates a fresh user ({{email}} / {{username}}) and stores the JWT access token in {{token}}, which every request sends as 'Authorization: Bearer {{token}}'. Access tokens expire after 15 minutes: run 'Refresh access token' to get a new one. Later requests store ids and image URLs in collection variables for the requests after them.\n\nREFRESH TOKEN COOKIE: signup and login also set an httpOnly 'refresh_token' cookie with Path=/api/v1/auth. Postman's cookie jar keeps it (Cookies link under the Send button) and sends it only to /api/v1/auth/*, like a browser. Signup, login, refresh and logout require an allowed Origin header, so those requests send 'Origin: {{appOrigin}}' (the Vue dev server's origin, which Rails allows in development). Use the Postman desktop app: the browser version cannot set Origin.\n\nUPLOADS use Body > form-data with a field of type File (e.g. user[avatar], article[cover_image]). The file paths are relative to Postman's working directory: set Settings > General > Working directory to the Rails app folder (D:\\ROR\\blog) so test/fixtures/files/... resolves, or click 'Select Files' on the field and pick any JPEG/PNG/WebP yourself. Never set a Content-Type header on form-data requests: Postman adds it with the multipart boundary.\n\nImage URLs in responses are relative (/rails/active_storage/...); the 'Fetch ...' requests prefix them with {{origin}}.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -11,12 +11,14 @@
   "variable": [
     { "key": "origin", "value": "http://localhost:3000" },
     { "key": "baseUrl", "value": "{{origin}}/api/v1" },
+    { "key": "appOrigin", "value": "http://localhost:5173" },
     { "key": "email", "value": "" },
     { "key": "username", "value": "" },
     { "key": "password", "value": "password123" },
     { "key": "newPassword", "value": "newpassword123" },
     { "key": "token", "value": "" },
     { "key": "otherToken", "value": "" },
+    { "key": "oldToken", "value": "" },
     { "key": "articleId", "value": "" },
     { "key": "coverArticleId", "value": "" },
     { "key": "commentId", "value": "" },
@@ -46,19 +48,27 @@
               "script": { "type": "text/javascript", "exec": [
                 "pm.test('201 Created', () => pm.response.to.have.status(201));",
                 "const body = pm.response.json();",
-                "pm.test('returns a token', () => pm.expect(body.token).to.be.a('string'));",
+                "pm.test('returns an access token valid for 15 minutes', () => {",
+                "  pm.expect(body.access_token).to.be.a('string');",
+                "  pm.expect(body.expires_in).to.eql(900);",
+                "});",
+                "pm.test('sets the httpOnly refresh cookie', () => {",
+                "  const header = pm.response.headers.get('Set-Cookie') || '';",
+                "  pm.expect(header).to.match(/refresh_token=/);",
+                "  pm.expect(header.toLowerCase()).to.include('httponly').and.include('path=/api/v1/auth');",
+                "});",
                 "pm.test('returns the username, no avatar yet', () => {",
                 "  pm.expect(body.user.username).to.eql(pm.collectionVariables.get('username'));",
                 "  pm.expect(body.user.avatar).to.eql(null);",
                 "});",
-                "pm.collectionVariables.set('token', body.token);"
+                "pm.collectionVariables.set('token', body.access_token);"
               ] }
             }
           ],
           "request": {
             "auth": { "type": "noauth" },
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Origin", "value": "{{appOrigin}}" }],
             "body": { "mode": "raw", "raw": "{\n  \"user\": {\n    \"username\": \"{{username}}\",\n    \"email\": \"{{email}}\",\n    \"password\": \"{{password}}\",\n    \"password_confirmation\": \"{{password}}\"\n  }\n}" },
             "url": "{{baseUrl}}/signup"
           }
@@ -74,7 +84,7 @@
           "request": {
             "auth": { "type": "noauth" },
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Origin", "value": "{{appOrigin}}" }],
             "body": { "mode": "raw", "raw": "{\n  \"user\": {\n    \"username\": \"ALICE\",\n    \"email\": \"someone-new@example.com\",\n    \"password\": \"password123\"\n  }\n}" },
             "url": "{{baseUrl}}/signup"
           }
@@ -86,14 +96,14 @@
               "listen": "test",
               "script": { "type": "text/javascript", "exec": [
                 "pm.test('200 OK', () => pm.response.to.have.status(200));",
-                "pm.collectionVariables.set('token', pm.response.json().token);"
+                "pm.collectionVariables.set('token', pm.response.json().access_token);"
               ] }
             }
           ],
           "request": {
             "auth": { "type": "noauth" },
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Origin", "value": "{{appOrigin}}" }],
             "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}" },
             "url": "{{baseUrl}}/login"
           }
@@ -108,9 +118,47 @@
           "request": {
             "auth": { "type": "noauth" },
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Origin", "value": "{{appOrigin}}" }],
             "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"wrong-password\"\n}" },
             "url": "{{baseUrl}}/login"
+          }
+        },
+        {
+          "name": "Log in - no Origin header (403)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('403 Forbidden', () => pm.response.to.have.status(403));",
+              "pm.test('origin error', () => pm.expect(pm.response.json().errors.base).to.include('Request origin not allowed'));"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}" },
+            "url": "{{baseUrl}}/login"
+          }
+        },
+        {
+          "name": "Refresh access token",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "// The refresh token is the cookie from login; no body and no Authorization header.",
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('returns a new access token', () => {",
+              "  pm.expect(body.access_token).to.be.a('string');",
+              "  pm.expect(body.access_token).to.not.eql(pm.collectionVariables.get('token'));",
+              "});",
+              "pm.test('rotates the refresh cookie', () => pm.expect(pm.response.headers.get('Set-Cookie') || '').to.match(/refresh_token=[^;]+/));",
+              "pm.collectionVariables.set('token', body.access_token);"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Origin", "value": "{{appOrigin}}" }],
+            "url": "{{baseUrl}}/auth/refresh"
           }
         }
       ]
@@ -521,14 +569,15 @@
           "name": "Log in on a second device",
           "event": [
             { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "// Postman has one cookie jar, so this replaces the refresh cookie; {{token}} keeps working.",
               "pm.test('200 OK', () => pm.response.to.have.status(200));",
-              "pm.collectionVariables.set('otherToken', pm.response.json().token);"
+              "pm.collectionVariables.set('otherToken', pm.response.json().access_token);"
             ] } }
           ],
           "request": {
             "auth": { "type": "noauth" },
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Origin", "value": "{{appOrigin}}" }],
             "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}" },
             "url": "{{baseUrl}}/login"
           }
@@ -553,8 +602,15 @@
           "event": [
             { "listen": "test", "script": { "type": "text/javascript", "exec": [
               "pm.test('200 OK', () => pm.response.to.have.status(200));",
-              "// Log in uses the new password from now on.",
-              "if (pm.response.code === 200) pm.collectionVariables.set('password', pm.collectionVariables.get('newPassword'));"
+              "const body = pm.response.json();",
+              "pm.test('returns a new session for this device', () => pm.expect(body.access_token).to.be.a('string'));",
+              "if (pm.response.code === 200) {",
+              "  // Log in uses the new password from now on.",
+              "  pm.collectionVariables.set('password', pm.collectionVariables.get('newPassword'));",
+              "  // Every token issued before is now invalid, including the one used here.",
+              "  pm.collectionVariables.set('oldToken', pm.collectionVariables.get('token'));",
+              "  pm.collectionVariables.set('token', body.access_token);",
+              "}"
             ] } }
           ],
           "request": {
@@ -578,7 +634,20 @@
           }
         },
         {
-          "name": "This device still works",
+          "name": "Old access token of this device was invalidated too (401)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('401 Unauthorized', () => pm.response.to.have.status(401));"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{oldToken}}", "type": "string" }] },
+            "method": "GET",
+            "url": "{{baseUrl}}/me"
+          }
+        },
+        {
+          "name": "This device continues with the new token",
           "event": [
             { "listen": "test", "script": { "type": "text/javascript", "exec": [
               "pm.test('200 OK', () => pm.response.to.have.status(200));"
@@ -587,17 +656,32 @@
           "request": { "method": "GET", "url": "{{baseUrl}}/me" }
         },
         {
-          "name": "Log in with the new password",
+          "name": "Refresh with the new session cookie",
           "event": [
             { "listen": "test", "script": { "type": "text/javascript", "exec": [
               "pm.test('200 OK', () => pm.response.to.have.status(200));",
-              "pm.collectionVariables.set('token', pm.response.json().token);"
+              "pm.collectionVariables.set('token', pm.response.json().access_token);"
             ] } }
           ],
           "request": {
             "auth": { "type": "noauth" },
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [{ "key": "Origin", "value": "{{appOrigin}}" }],
+            "url": "{{baseUrl}}/auth/refresh"
+          }
+        },
+        {
+          "name": "Log in with the new password",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('token', pm.response.json().access_token);"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Origin", "value": "{{appOrigin}}" }],
             "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}" },
             "url": "{{baseUrl}}/login"
           }
@@ -703,20 +787,77 @@
           "name": "Log out",
           "event": [
             { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "// Revokes the session of the refresh cookie and clears the cookie.",
+              "pm.test('204 No Content', () => pm.response.to.have.status(204));",
+              "pm.test('clears the refresh cookie', () => pm.expect(pm.response.headers.get('Set-Cookie') || '').to.match(/refresh_token=;/));"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "DELETE",
+            "header": [{ "key": "Origin", "value": "{{appOrigin}}" }],
+            "url": "{{baseUrl}}/auth/logout"
+          }
+        },
+        {
+          "name": "Access token after logout (401)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "// Logout revokes the session, so its access token stops working at once.",
+              "pm.test('401 Unauthorized', () => pm.response.to.have.status(401));"
+            ] } }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/me" }
+        },
+        {
+          "name": "Refresh after logout (401)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('401 Unauthorized', () => pm.response.to.have.status(401));"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Origin", "value": "{{appOrigin}}" }],
+            "url": "{{baseUrl}}/auth/refresh"
+          }
+        },
+        {
+          "name": "Log in again",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('token', pm.response.json().access_token);"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Origin", "value": "{{appOrigin}}" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}" },
+            "url": "{{baseUrl}}/login"
+          }
+        },
+        {
+          "name": "Log out everywhere",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "// Authenticated with the access token. Revokes every session of the user.",
               "pm.test('204 No Content', () => pm.response.to.have.status(204));"
             ] } }
           ],
-          "request": { "method": "DELETE", "url": "{{baseUrl}}/logout" }
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/auth/sessions" }
         },
         {
-          "name": "Use token after logout (401)",
+          "name": "Access token after logging out everywhere (401)",
           "event": [
             { "listen": "test", "script": { "type": "text/javascript", "exec": [
               "pm.test('401 Unauthorized', () => pm.response.to.have.status(401));",
               "pm.collectionVariables.set('token', '');"
             ] } }
           ],
-          "request": { "method": "DELETE", "url": "{{baseUrl}}/logout" }
+          "request": { "method": "GET", "url": "{{baseUrl}}/me" }
         }
       ]
     }

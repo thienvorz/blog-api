@@ -1,7 +1,8 @@
 # Blog API
 
 API-only Rails 8.1 app (Ruby 4.0) serving a JSON blog API under `/api/v1`:
-users, bearer-token auth, articles written in Markdown, and nested comments.
+users, JWT access tokens with rotating refresh tokens, articles written in
+Markdown, and nested comments.
 
 The database is **PostgreSQL 17, running in Docker** (see `docker-compose.yml`).
 Only the database runs in a container; Rails runs directly on your machine.
@@ -125,20 +126,182 @@ DATABASE_URL=postgres://USER:PASSWORD@HOST/DBNAME?sslmode=require
 `db/seeds.rb` refuses to run in production, because it creates accounts with
 known passwords.
 
+## Authentication
+
+Two tokens work together:
+
+|                    | Access token                                   | Refresh token                                                  |
+| ------------------ | ---------------------------------------------- | -------------------------------------------------------------- |
+| Format             | JWT, HS256                                     | Random opaque string                                           |
+| Lifetime           | 15 minutes (`expires_in: 900`)                 | 30 days, **single use**                                        |
+| Travels as         | `Authorization: Bearer <access_token>`         | httpOnly cookie `refresh_token`, sent only to `/api/v1/auth/*` |
+| Stored by the API  | Nothing (claims are checked against the user)  | Only a SHA-256 digest, in `refresh_tokens`                     |
+| Kept by the client | **In memory only** (not `localStorage`)        | The browser's cookie jar; JavaScript cannot read it            |
+
+### The flow
+
+1. **Log in or sign up.** The response body is a session response,
+   `{ "access_token": "...", "expires_in": 900, "user": { ... } }`, and the
+   response sets the refresh cookie.
+2. **Call the API** with `Authorization: Bearer <access_token>`.
+3. **When the access token expires** (a 401, or shortly before `expires_in`
+   runs out), call `POST /auth/refresh` with no body. The browser sends the
+   cookie; the response is a new session response and replaces the cookie
+   with a new one. A page reload starts the same way: the access token was
+   only in memory, so call refresh to restore the session (the response
+   includes `user`). A 401 from refresh means the session is over: log in again.
+4. **Log out** with `DELETE /auth/logout`. It ends this session and clears the
+   cookie. `DELETE /auth/sessions` (with the access token) ends every session
+   of the user.
+
+### Access tokens
+
+Claims: `sub` (user id, as a string), `iss` (`blog-api`), `aud` (`blog-ui`),
+`iat`, `exp`, `jti` (unique id), `ver` (the user's token version) and `sid`
+(the session). Verification accepts only HS256 (`none`, RS256 and any other
+algorithm are rejected), checks the signature, `exp`, `iss`, `aud` and that
+every claim is present. Then it checks in the database that:
+
+- the user still exists;
+- `ver` equals `users.token_version`. A password change or "log out
+  everywhere" increments it, so **all** of the user's access tokens fail at once;
+- the session `sid` is still active, so logging out kills that session's access
+  tokens immediately rather than after 15 minutes.
+
+Any failure is a 401 with `WWW-Authenticate: Bearer`.
+
+### Refresh tokens and rotation
+
+Each login, signup or password change starts a **session** (a token family).
+Every refresh revokes the refresh token it used and issues a new one in the
+same session, so each refresh token works exactly once.
+
+**Reuse detection:** if a refresh token that was already used comes back,
+someone has a copy of it. The API cannot tell the thief from the real user,
+so it **revokes the whole session**: the refresh returns 401, and both the
+newest refresh token and the session's access tokens stop working. The
+user's other sessions (other devices) are not affected.
+
+The consequence for clients: **never send two refresh requests at the same
+time**, for example from two browser tabs. The second one presents a token
+the first has just used, which counts as reuse and ends the session. Run at
+most one refresh at a time and share its result.
+
+### The cookie, CSRF and the Origin check
+
+The refresh cookie is `HttpOnly`, `SameSite=Strict`, `Secure` in production,
+`Path=/api/v1/auth`, and expires after 30 days. Because of the path, the
+browser does not send it with ordinary API requests, only to refresh and
+logout.
+
+Signup, login, refresh and logout also require an **allowed `Origin`
+header**, as a second defence against cross-site requests (and against a
+hostile page logging you into someone else's account). Requests without an
+Origin, or from any other origin, get
+`403 { "errors": { "base": [ "Request origin not allowed" ] } }`. Browsers
+always send Origin on POST and DELETE; curl and Postman must set it.
+
+- Allowed origins are the **frontend's** origin, not the API's: in
+  development the browser talks to Vite on `http://localhost:5173`, which
+  proxies to Rails. Development and test allow `http://localhost:5173`.
+- Production reads them from **`APP_ORIGIN`** (comma-separated, e.g.
+  `https://blog.example.com`).
+
+The frontend and the API must share one origin (the Vite proxy in
+development, the Cloudflare Worker in production): the API has no CORS
+setup, and a `SameSite=Strict` cookie is not sent across sites.
+
+### curl examples (PowerShell)
+
+The cookie jar file holds a live refresh token, so keep it out of the
+project folder and delete it afterwards. `-c` saves cookies from the
+response, `-b` sends them.
+
+```powershell
+$API = "http://localhost:3000/api/v1"
+$ORIGIN = "http://localhost:5173"
+$JAR = "$env:TEMP\blog-cookies.txt"
+
+# Log in: the access token is in the body, the refresh token goes into the jar.
+$session = curl.exe -s -c $JAR -X POST "$API/login" -H "Origin: $ORIGIN" `
+  -H "Content-Type: application/json" `
+  -d '{\"email\":\"alice@example.com\",\"password\":\"password123\"}' | ConvertFrom-Json
+$TOKEN = $session.access_token
+
+# Use the access token.
+curl.exe -s "$API/me" -H "Authorization: Bearer $TOKEN"
+
+# Refresh: send the cookie (-b) and save the rotated one (-c).
+$TOKEN = (curl.exe -s -b $JAR -c $JAR -X POST "$API/auth/refresh" -H "Origin: $ORIGIN" | ConvertFrom-Json).access_token
+
+# Log out: ends this session and clears the cookie (204).
+curl.exe -s -o NUL -w "%{http_code}`n" -b $JAR -c $JAR -X DELETE "$API/auth/logout" -H "Origin: $ORIGIN"
+curl.exe -s -o NUL -w "%{http_code}`n" "$API/me" -H "Authorization: Bearer $TOKEN"   # 401 now
+
+Remove-Item $JAR
+```
+
+Reuse detection in action: save a copy of the jar, refresh, then replay the
+copy.
+
+```powershell
+$session = curl.exe -s -c $JAR -X POST "$API/login" -H "Origin: $ORIGIN" `
+  -H "Content-Type: application/json" `
+  -d '{\"email\":\"alice@example.com\",\"password\":\"password123\"}' | ConvertFrom-Json
+Copy-Item $JAR "$JAR.stolen"
+curl.exe -s -o NUL -w "%{http_code}`n" -b $JAR -c $JAR -X POST "$API/auth/refresh" -H "Origin: $ORIGIN"  # 200
+curl.exe -s -o NUL -w "%{http_code}`n" -b "$JAR.stolen" -X POST "$API/auth/refresh" -H "Origin: $ORIGIN"  # 401: reuse
+curl.exe -s -o NUL -w "%{http_code}`n" -b $JAR -X POST "$API/auth/refresh" -H "Origin: $ORIGIN"  # 401: session revoked
+Remove-Item $JAR, "$JAR.stolen"
+```
+
+Log out everywhere uses the access token, not the cookie:
+
+```powershell
+curl.exe -s -o NUL -w "%{http_code}`n" -X DELETE "$API/auth/sessions" -H "Authorization: Bearer $TOKEN"
+```
+
+### Configuration and production
+
+Settings live in `config/initializers/auth.rb` (`config.x.auth`).
+
+- **Signing secret:** `jwt.access_token_secret` in the encrypted credentials
+  (`config/credentials.yml.enc`, decrypted with `config/master.key` or
+  `RAILS_MASTER_KEY`). To set or rotate it:
+  `$env:EDITOR="code --wait"; ruby bin\rails credentials:edit`, then
+  ```yaml
+  jwt:
+    access_token_secret: <output of: ruby -rsecurerandom -e "puts SecureRandom.hex(64)">
+  ```
+  Rotating it invalidates every access token; refresh tokens keep working, so
+  clients recover with one refresh. Tests derive their own key from
+  `secret_key_base` and do not need the master key.
+- **Production refuses to boot** without the secret (that is, without
+  `RAILS_MASTER_KEY`) or without `APP_ORIGIN`.
+- **`config.assume_ssl = true`** in production: TLS ends at the Cloudflare
+  Worker, and without it Rails sees plain HTTP and silently refuses to set
+  the `Secure` cookie.
+- The Worker must pass the `Cookie` and `Origin` request headers and the
+  `Set-Cookie` response header through unchanged.
+
 ## API endpoints
 
-All under `/api/v1`. Authenticated endpoints need `Authorization: Bearer <token>`
-(from signup or login). Errors always look like
+All under `/api/v1`. Endpoints marked **yes** need
+`Authorization: Bearer <access_token>`; **cookie** endpoints use the refresh
+token cookie instead (see [Authentication](#authentication)). Endpoints marked
+with **O** require an allowed `Origin` header. Errors always look like
 `{ "errors": { "field_or_base": [ "message", ... ] } }`.
 
-| Method         | Path                                  | Auth | Notes                                                        |
-| -------------- | ------------------------------------- | ---- | ------------------------------------------------------------ |
-| POST           | `/signup`                             |      | `user[username, email, password, password_confirmation]`     |
-| POST           | `/login`                              |      | `email`, `password` (login is by email)                      |
-| DELETE         | `/logout`                             | yes  | Revokes the token used for the request                       |
-| GET            | `/me`                                 | yes  | Your profile, including email                                |
-| PATCH/PUT      | `/me`                                 | yes  | `user[username, email, avatar, remove_avatar]`               |
-| PATCH          | `/me/password`                        | yes  | `current_password`, `password`, `password_confirmation`      |
+| Method         | Path                                  | Auth   | Notes                                                        |
+| -------------- | ------------------------------------- | ------ | ------------------------------------------------------------ |
+| POST           | `/signup`                             | O      | `user[username, email, password, password_confirmation]`. 201 with a [session response](#authentication) |
+| POST           | `/login`                              | O      | `email`, `password` (login is by email). 200 with a session response |
+| POST           | `/auth/refresh`                       | cookie, O | No body. Rotates the refresh cookie and returns a new session response |
+| DELETE         | `/auth/logout`                        | cookie, O | Ends this session (its refresh and access tokens) and clears the cookie. Always 204 |
+| DELETE         | `/auth/sessions`                      | yes    | Log out everywhere: every token of the user stops working. 204 |
+| GET            | `/me`                                 | yes    | Your profile, including email                                |
+| PATCH/PUT      | `/me`                                 | yes    | `user[username, email, avatar, remove_avatar]`               |
+| PATCH          | `/me/password`                        | yes    | `current_password`, `password`, `password_confirmation`. Returns a new session response; all older tokens stop working |
 | GET            | `/users/:username`                    |      | Public profile + public articles (paginated, with `excerpt`). No email |
 | GET            | `/articles`                           |      | `page`, `per_page` (default 10, max 100). Items have `excerpt`, not `body` |
 | GET            | `/articles/:id`                       |      | Full raw Markdown `body`                                     |
@@ -160,9 +323,12 @@ All under `/api/v1`. Authenticated endpoints need `Authorization: Bearer <token>
   prefix (`john.doe@example.com` → `john_doe`, with `_2`, `_3`, ... appended
   if taken). They can change it with `PATCH /me`.
 - **`PATCH /me/password`** checks `current_password`. A wrong one returns
-  422 with `current_password: ["is incorrect"]`. On success **every other
-  token of the user is revoked**: other devices are signed out, while the token
-  used for the request keeps working.
+  422 with `current_password: ["is incorrect"]`. On success **every session
+  of the user is revoked**: all access and refresh tokens issued before stop
+  working at once, including the access token used for the request. The
+  response is a new session (`{ access_token, expires_in, user }` plus a new
+  refresh cookie), so this device continues with it while other devices are
+  signed out.
 - The email is only ever returned to its owner (signup, login, `GET /me`).
   Public profiles, article authors and comment authors never include it.
 
@@ -193,7 +359,10 @@ frontend is responsible for safe rendering.**
 ### JSON shapes
 
 ```jsonc
-// GET /me (and the "user" of signup/login)
+// Session response: signup, login, POST /auth/refresh, PATCH /me/password
+{ "access_token": "eyJhbGciOiJIUzI1NiJ9...", "expires_in": 900, "user": { /* as GET /me */ } }
+
+// GET /me (and the "user" of a session response)
 { "id": 1, "username": "alice", "email": "alice@example.com",
   "avatar": { "thumb": "/rails/active_storage/...", "tiny": "/rails/active_storage/..." },
   "created_at": "..." }
@@ -234,8 +403,8 @@ Only these variants are served; the original upload is never exposed.
 
 Images are sent as **`multipart/form-data`**, not JSON. Put the file in a form
 field named like the attribute, nested under the resource (`user[avatar]`,
-`article[cover_image]`), next to the other fields. The token stays in the
-`Authorization` header. Let the HTTP client set the `Content-Type` header
+`article[cover_image]`), next to the other fields. The access token stays in
+the `Authorization` header. Let the HTTP client set the `Content-Type` header
 itself, because it includes the multipart boundary. Don't set it by hand.
 
 In the browser:
@@ -274,12 +443,13 @@ await fetch('/api/v1/articles', {
 
 On Windows PowerShell call `curl.exe`, not `curl` (an alias for
 `Invoke-WebRequest` in Windows PowerShell 5.1). `-F` makes curl send
-multipart/form-data, and `@path` attaches a file. Get a token first:
+multipart/form-data, and `@path` attaches a file. Get an access token first
+(see [Authentication](#authentication) for refreshing it after 15 minutes):
 
 ```powershell
-curl.exe -X POST http://localhost:3000/api/v1/login -H "Content-Type: application/json" `
-  -d '{\"email\":\"alice@example.com\",\"password\":\"password123\"}'
-$TOKEN = "<token from the response>"
+$TOKEN = (curl.exe -s -X POST http://localhost:3000/api/v1/login -H "Origin: http://localhost:5173" `
+  -H "Content-Type: application/json" `
+  -d '{\"email\":\"alice@example.com\",\"password\":\"password123\"}' | ConvertFrom-Json).access_token
 ```
 
 **Avatar: upload or replace** (`PATCH /api/v1/me`, other profile fields optional):
