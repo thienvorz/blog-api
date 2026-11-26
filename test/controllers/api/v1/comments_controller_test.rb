@@ -65,6 +65,15 @@ class Api::V1::CommentsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "public", json["status"]
   end
 
+  test "create updates the article's comments_count for public comments only" do
+    post api_v1_article_comments_path(@article), params: { comment: { body: "Public" } }, headers: auth_headers(@bob), as: :json
+    assert_equal 2, @article.reload.comments_count
+
+    post api_v1_article_comments_path(@article), params: { comment: { body: "Hidden", status: "private" } }, headers: auth_headers(@bob), as: :json
+    assert_response :created
+    assert_equal 2, @article.reload.comments_count
+  end
+
   test "create requires authentication" do
     assert_no_difference "Comment.count" do
       post api_v1_article_comments_path(@article), params: { comment: { commenter: "Anon", body: "Hi" } }, as: :json
@@ -123,6 +132,21 @@ class Api::V1::CommentsControllerTest < ActionDispatch::IntegrationTest
     end
     assert_response :no_content
     assert_empty response.body
+  end
+
+  test "destroy decrements the article's comments_count for a public comment only" do
+    delete api_v1_article_comment_path(@article, comments(:private_on_alice)), headers: auth_headers(@alice), as: :json
+    assert_equal 1, @article.reload.comments_count
+
+    delete api_v1_article_comment_path(@article, comments(:public_on_alice)), headers: auth_headers(@alice), as: :json
+    assert_response :no_content
+    assert_equal 0, @article.reload.comments_count
+  end
+
+  test "a rejected destroy leaves comments_count alone" do
+    delete api_v1_article_comment_path(@article, comments(:public_on_alice)), headers: auth_headers(@bob), as: :json
+    assert_response :forbidden
+    assert_equal 1, @article.reload.comments_count
   end
 
   test "destroy requires authentication" do

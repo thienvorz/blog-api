@@ -26,9 +26,12 @@ module Api
           @article = Article.visible_to(current_user).find(params[:article_id])
         end
 
-        # { liked, likes_count } (likes_count after this request's change).
+        # { liked, likes_count }. The counter is read back from the database
+        # (one indexed lookup, not a COUNT) rather than taken from @article,
+        # whose copy was loaded before this request's change and misses any
+        # concurrent ones.
         def render_like_state(liked:)
-          render json: { liked: liked, likes_count: @article.likes.count }
+          render json: { liked: liked, likes_count: Article.where(id: @article.id).pick(:likes_count) }
         end
     end
   end

@@ -3,6 +3,10 @@ alice_public:
   title: Alice public
   body: A public article by Alice.
   status: public
+  # Fixtures skip callbacks, so counter caches are set by hand (ArticleTest
+  # "fixture counter caches match the rows" checks them).
+  likes_count: 1    # bob_likes_alice_public
+  comments_count: 1 # public_on_alice; private_on_alice is not counted
   created_at: <%= 3.days.ago %>
 
 alice_private:
@@ -24,4 +28,5 @@ bob_public:
   title: Bob public
   body: A public article by Bob.
   status: public
+  comments_count: 1 # on_bob
   created_at: <%= 1.hour.ago %>

@@ -8,7 +8,9 @@ class User < ApplicationRecord
   has_many :articles, dependent: :destroy
   has_many :comments, dependent: :nullify
   # Likes the user gave (on anyone's articles). The foreign key also cascades.
+  # delete_all skips the counter cache, so uncount_likes runs first (prepend).
   has_many :likes, dependent: :delete_all
+  before_destroy :uncount_likes, prepend: true
   has_many :refresh_tokens, dependent: :delete_all
 
   has_one_attached_image :avatar, variants: {
@@ -43,4 +45,11 @@ class User < ApplicationRecord
       refresh_tokens.revoke_all
     end
   end
+
+  private
+    # One UPDATE for every article the user liked, instead of loading and
+    # destroying each like (one SELECT plus a DELETE and an UPDATE per like).
+    def uncount_likes
+      Article.where(id: likes.select(:article_id)).update_all("likes_count = likes_count - 1")
+    end
 end

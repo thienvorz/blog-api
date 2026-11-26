@@ -61,6 +61,42 @@ class LikeTest < ActiveSupport::TestCase
     assert_difference("Like.count", -2) { @bob.destroy! }
   end
 
+  # --- articles.likes_count (counter_cache) ----------------------------------
+
+  test "like! increments likes_count, and a repeat like does not" do
+    Like.like!(@alice, @article)
+    Like.like!(@alice, @article)
+
+    assert_equal 1, @article.reload.likes_count
+  end
+
+  test "unlike! decrements likes_count, and unliking a non-liked article does not" do
+    Like.like!(@alice, @article)
+    Like.unlike!(@alice, @article)
+    Like.unlike!(@alice, @article)
+
+    assert_equal 0, @article.reload.likes_count
+  end
+
+  test "destroying the same like twice (concurrent unlikes) decrements likes_count once" do
+    Like.like!(@alice, @article)
+    first, second = 2.times.map { Like.find_by!(user: @alice, article: @article) }
+
+    first.destroy!
+    second.destroy!
+
+    assert_equal 0, @article.reload.likes_count
+  end
+
+  test "deleting a user decrements likes_count on every article they liked, in one UPDATE" do
+    Like.like!(@bob, articles(:alice_private))
+
+    assert_queries_match(/UPDATE "articles" SET likes_count = likes_count - 1/, count: 1) { @bob.destroy! }
+
+    assert_equal 0, articles(:alice_public).reload.likes_count
+    assert_equal 0, articles(:alice_private).reload.likes_count
+  end
+
   test "the database cascades too when Rails callbacks are skipped" do
     article = articles(:alice_public)
     article.comments.delete_all # comments.article_id does not cascade

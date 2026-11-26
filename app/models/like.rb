@@ -1,6 +1,10 @@
 class Like < ApplicationRecord
   belongs_to :user
-  belongs_to :article
+  # Keeps articles.likes_count up to date: +1 in the same transaction as each
+  # INSERT and -1 for each DELETE that actually removed a row, so a failed
+  # duplicate insert or two concurrent unlikes don't skew it. Skipped by
+  # delete_all and the foreign-key cascade; see User#uncount_likes.
+  belongs_to :article, counter_cache: true
 
   # There is deliberately no `validates :article_id, uniqueness:`. It would cost
   # a SELECT per like and still be racy: two identical requests can both pass
