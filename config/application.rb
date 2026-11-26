@@ -29,6 +29,11 @@ module Blog
     # Skip views, helpers and assets when generating a new resource.
     config.api_only = true
 
+    # API-only apps have no cookie middleware. The refresh token travels in an
+    # httpOnly cookie (see config/initializers/auth.rb), so add it back. No
+    # session store is added: nothing else uses cookies.
+    config.middleware.use ActionDispatch::Cookies
+
     # Active Storage's default routes include POST /rails/active_storage/direct_uploads
     # (unauthenticated: anyone could write files to the bucket) and the redirect
     # routes. config/routes.rb draws only the read-only proxy routes instead.

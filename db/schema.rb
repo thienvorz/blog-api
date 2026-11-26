@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_25_141007) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_26_120002) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -75,12 +75,29 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_25_141007) do
     t.index ["user_id"], name: "index_comments_on_user_id"
   end
 
+  create_table "refresh_tokens", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.string "token_digest", null: false
+    t.uuid "family_id", null: false
+    t.bigint "parent_id"
+    t.datetime "expires_at", null: false
+    t.datetime "revoked_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["expires_at"], name: "index_refresh_tokens_on_expires_at"
+    t.index ["family_id"], name: "index_refresh_tokens_on_family_id"
+    t.index ["parent_id"], name: "index_refresh_tokens_on_parent_id"
+    t.index ["token_digest"], name: "index_refresh_tokens_on_token_digest", unique: true
+    t.index ["user_id"], name: "index_refresh_tokens_on_user_id"
+  end
+
   create_table "users", force: :cascade do |t|
     t.string "email", null: false
     t.string "password_digest", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.string "username", null: false
+    t.integer "token_version", default: 0, null: false
     t.index "lower((username)::text)", name: "index_users_on_lower_username", unique: true
     t.index ["email"], name: "index_users_on_email", unique: true
     t.check_constraint "username::text ~ '^[A-Za-z0-9_]{3,30}$'::text", name: "users_username_format"
@@ -92,4 +109,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_25_141007) do
   add_foreign_key "articles", "users"
   add_foreign_key "comments", "articles"
   add_foreign_key "comments", "users", on_delete: :nullify
+  add_foreign_key "refresh_tokens", "refresh_tokens", column: "parent_id", on_delete: :nullify
+  add_foreign_key "refresh_tokens", "users", on_delete: :cascade
 end

@@ -8,6 +8,7 @@ class User < ApplicationRecord
   has_many :articles, dependent: :destroy
   has_many :comments, dependent: :nullify
   has_many :api_tokens, dependent: :delete_all
+  has_many :refresh_tokens, dependent: :delete_all
 
   has_one_attached_image :avatar, variants: {
     thumb: { resize_to_fill: [ 128, 128 ] },
@@ -30,5 +31,15 @@ class User < ApplicationRecord
   # Case-insensitive lookup; uses index_users_on_lower_username.
   def self.find_by_username!(username)
     find_by!("lower(username) = ?", username.to_s.downcase)
+  end
+
+  # Signs the user out everywhere: every access token fails at once (its `ver`
+  # claim no longer matches) and every refresh token is revoked. Used by
+  # "log out everywhere" and after a password change.
+  def revoke_all_sessions!
+    transaction do
+      increment!(:token_version) # atomic: UPDATE ... SET token_version = token_version + 1
+      refresh_tokens.revoke_all
+    end
   end
 end

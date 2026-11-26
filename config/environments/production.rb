@@ -26,7 +26,9 @@ Rails.application.configure do
   config.active_storage.service = :cloudflare
 
   # Assume all access to the app is happening through a SSL-terminating reverse proxy.
-  # config.assume_ssl = true
+  # Required: TLS ends at the Cloudflare Worker, and without this Rails sees
+  # plain HTTP and silently refuses to set the Secure refresh-token cookie.
+  config.assume_ssl = true
 
   # Force all access to the app over SSL, use Strict-Transport-Security, and use secure cookies.
   # config.force_ssl = true

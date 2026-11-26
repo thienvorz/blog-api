@@ -58,4 +58,33 @@ class UserTest < ActiveSupport::TestCase
     users(:alice).destroy!
     assert_nil comment.reload.user_id
   end
+
+  test "token_version starts at 0" do
+    assert_equal 0, build_user.token_version
+    assert_equal 0, users(:alice).token_version
+  end
+
+  test "revoke_all_sessions! bumps token_version and revokes all of the user's refresh tokens" do
+    alice = users(:alice)
+    sessions = [ RefreshToken.issue!(alice), RefreshToken.issue!(alice) ]
+    bob_session = RefreshToken.issue!(users(:bob))
+
+    alice.revoke_all_sessions!
+
+    assert_equal 1, alice.token_version
+    assert_equal 1, alice.reload.token_version
+    assert sessions.all? { |session| session.reload.revoked? }
+    assert_not bob_session.reload.revoked?
+    assert_equal 0, users(:bob).reload.token_version
+  end
+
+  test "deleting a user deletes their refresh tokens" do
+    alice = users(:alice)
+    first = RefreshToken.issue!(alice)
+    RefreshToken.rotate(first.token)
+
+    assert_difference "RefreshToken.count", -2 do
+      alice.destroy!
+    end
+  end
 end
