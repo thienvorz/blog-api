@@ -28,5 +28,10 @@ module Blog
     # Middleware like session, flash, cookies can be added back manually.
     # Skip views, helpers and assets when generating a new resource.
     config.api_only = true
+
+    # Active Storage's default routes include POST /rails/active_storage/direct_uploads
+    # (unauthenticated: anyone could write files to the bucket) and the redirect
+    # routes. config/routes.rb draws only the read-only proxy routes instead.
+    config.active_storage.draw_routes = false
   end
 end
