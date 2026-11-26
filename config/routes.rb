@@ -1,9 +1,15 @@
 Rails.application.routes.draw do
   namespace :api, defaults: { format: :json } do
     namespace :v1 do
+      # Login and signup return an access token and set the refresh-token
+      # cookie, which the browser sends only to /api/v1/auth/* (its Path).
       post "signup", to: "registrations#create"
       post "login", to: "sessions#create"
-      delete "logout", to: "sessions#destroy"
+      scope "auth", as: :auth do
+        post "refresh", to: "sessions#refresh"
+        delete "logout", to: "sessions#destroy"
+        delete "sessions", to: "sessions#destroy_all" # log out everywhere
+      end
 
       # The current user's own profile.
       resource :me, only: %i[show update], controller: "profiles"

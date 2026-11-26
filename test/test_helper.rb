@@ -23,9 +23,47 @@ Minitest.after_run do
 end
 
 module ApiTestHelpers
+  # The frontend's origin in development and test (config.x.auth.allowed_origins).
+  APP_ORIGIN = "http://localhost:5173"
+  REFRESH_COOKIE = "refresh_token"
+
+  # Bearer header with a real access token: for a User, one in a new session.
   def auth_headers(user_or_token)
-    token = user_or_token.is_a?(User) ? ApiToken.issue!(user_or_token).token : user_or_token
+    token = user_or_token.is_a?(User) ? access_token_for(user_or_token) : user_or_token
     { "Authorization" => "Bearer #{token}" }
+  end
+
+  # A real access token for +user+, by default in a new session (refresh-token family).
+  def access_token_for(user, session: RefreshToken.issue!(user))
+    AccessToken.encode(user, session_id: session.family_id)
+  end
+
+  # Login, signup, refresh and logout require an allowed Origin header.
+  def origin_headers(origin = APP_ORIGIN)
+    { "Origin" => origin }
+  end
+
+  # The refresh token in the test's cookie jar (nil when absent or cleared).
+  def refresh_cookie
+    cookies[REFRESH_COOKIE].presence
+  end
+
+  # Replaces the jar's refresh cookie, e.g. to replay an old token. Same path
+  # as the real one, so clearing it from the server removes it here too.
+  def use_refresh_cookie(value)
+    cookies.delete(REFRESH_COOKIE)
+    cookies.merge("#{REFRESH_COOKIE}=#{value}; path=/api/v1/auth")
+  end
+
+  # The Set-Cookie line for the refresh token in the last response, or nil.
+  def refresh_set_cookie
+    Array(response.headers["Set-Cookie"]).flat_map { |header| header.split("\n") }
+      .find { |line| line.start_with?("#{REFRESH_COOKIE}=") }
+  end
+
+  # Lowercased attributes of that line, e.g. [ "path=/api/v1/auth", "httponly" ].
+  def refresh_set_cookie_attributes
+    refresh_set_cookie.to_s.split(";").drop(1).map { |attribute| attribute.strip.downcase }
   end
 
   def json

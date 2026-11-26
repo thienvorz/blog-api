@@ -1,5 +1,7 @@
 class ApplicationController < ActionController::API
   include ActionController::HttpAuthentication::Token::ControllerMethods
+  # ActionController::API leaves out #cookies; the refresh-token cookie needs it.
+  include ActionController::Cookies
 
   class Forbidden < StandardError; end
 
@@ -64,16 +66,13 @@ class ApplicationController < ActionController::API
       end
     end
 
-    # Resolves the user from "Authorization: Bearer <token>" (memoized).
+    # Resolves the user from "Authorization: Bearer <JWT access token>"
+    # (memoized; see AccessToken.authenticate for what is checked).
     # Never fails the request; use #authenticate_user! to require login.
-    def current_api_token
-      return @current_api_token if defined?(@current_api_token)
-
-      @current_api_token = authenticate_with_http_token { |token, _options| ApiToken.authenticate(token) }
-    end
-
     def current_user
-      current_api_token&.user
+      return @current_user if defined?(@current_user)
+
+      @current_user = authenticate_with_http_token { |token, _options| AccessToken.authenticate(token) }
     end
 
     def authenticate_user!

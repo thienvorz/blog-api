@@ -7,7 +7,6 @@ class User < ApplicationRecord
 
   has_many :articles, dependent: :destroy
   has_many :comments, dependent: :nullify
-  has_many :api_tokens, dependent: :delete_all
   has_many :refresh_tokens, dependent: :delete_all
 
   has_one_attached_image :avatar, variants: {
