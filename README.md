@@ -303,7 +303,7 @@ with **O** require an allowed `Origin` header. Errors always look like
 | PATCH/PUT      | `/me`                                 | yes    | `user[username, email, avatar, remove_avatar]`               |
 | PATCH          | `/me/password`                        | yes    | `current_password`, `password`, `password_confirmation`. Returns a new session response; all older tokens stop working |
 | GET            | `/users/:username`                    |      | Public profile + public articles (paginated, with `excerpt`). No email |
-| GET            | `/articles`                           |      | `page`, `per_page` (default 10, max 100). Items have `excerpt`, not `body` |
+| GET            | `/articles`                           |      | `page`, `per_page` (default 10, max 100), optional `q` ([search](#searching-articles)). Items have `excerpt`, not `body` |
 | GET            | `/articles/:id`                       |      | Full raw Markdown `body`                                     |
 | POST           | `/articles`                           | yes  | `article[title, body, status, cover_image]`; `body` is Markdown, 10–50,000 characters |
 | PATCH/PUT      | `/articles/:id`                       | yes  | Author only. Also `article[remove_cover_image]`              |
@@ -356,6 +356,57 @@ frontend is responsible for safe rendering.**
   resulting HTML before inserting it into the page (for example with a
   Markdown renderer plus DOMPurify). The API does not do this for you.
 
+### Searching articles
+
+`GET /articles?q=...` runs a full-text search over titles and bodies. There
+is no separate search endpoint.
+
+- **Accents and case don't matter**, in either direction: `hoc rails`,
+  `HỌC RAILS` and `Học Rails` all find "Học Rails", and `da nang` finds
+  "Đà Nẵng" (and the other way round).
+- **Every word must match, as a prefix**: `rai` finds "rails", `hoc rai`
+  finds "Học Rails", but `ails` doesn't (prefixes only, not word middles).
+  There is no stemming and there are no stop words, so it works the same for
+  Vietnamese and English.
+- **Ordered by relevance, then newest first.** Title matches rank above
+  matches in the body only.
+- **Same rules as the normal list**: public articles plus your own private
+  ones when signed in, never archived articles, the same `page`/`per_page`
+  pagination and `meta`. `meta.query` echoes the query that was searched.
+- `q` is trimmed (Unicode whitespace too), runs of whitespace become one
+  space, and it is cut to **100 characters**. An empty or whitespace-only
+  `q` (or a non-string one such as `q[]=x`) gives exactly the normal list,
+  without `meta.query`.
+- `q` is plain words, not a query language: quotes, `&`, `|`, `!`, `:`,
+  `*` and parentheses are ignored, so `rails!` or `"học rails"` search for
+  the words. A `q` that contains no words at all (such as `!!!`) returns an
+  empty list, not an error.
+- Results are the usual list items with the plain-text `excerpt`. There is
+  no highlighting and no HTML in search results.
+
+```powershell
+$API = "http://localhost:3000/api/v1"
+
+# -G sends the --data-urlencode values as a URL-encoded query string.
+curl.exe -s -G "$API/articles" --data-urlencode "q=hoc rails" --data-urlencode "per_page=5"
+# {"articles":[{"id":22,"title":"Học Rails căn bản","excerpt":"Bài viết về Đà Nẵng ...", ...}],
+#  "meta":{"page":1,"per_page":5,"total_count":1,"total_pages":1,"query":"hoc rails"}}
+
+# Vietnamese input works too, and any word can be a prefix.
+curl.exe -s -G "$API/articles" --data-urlencode "q=Đà Nẵng" --data-urlencode "page=2"
+curl.exe -s -G "$API/articles" --data-urlencode "q=hoc rai"
+
+# Signed in, your own private articles are searched too.
+curl.exe -s -G "$API/articles" -H "Authorization: Bearer $TOKEN" --data-urlencode "q=rails"
+
+# In PowerShell, ConvertFrom-Json makes the result easy to read.
+(curl.exe -s -G "$API/articles" --data-urlencode "q=học rails" | ConvertFrom-Json).meta
+```
+
+If Vietnamese text in curl's raw output looks garbled in Windows PowerShell
+5.1, run `[Console]::OutputEncoding = [Text.Encoding]::UTF8` first. The API
+always returns UTF-8. On macOS/Linux use `curl` with the same arguments.
+
 ### JSON shapes
 
 ```jsonc
@@ -376,6 +427,9 @@ frontend is responsible for safe rendering.**
   "author": { "id": 1, "username": "alice", "avatar": { "thumb": "...", "tiny": "..." } },
   "cover_image": { "card": "/rails/active_storage/...", "detail": "/rails/active_storage/..." },
   "created_at": "...", "updated_at": "..." }
+
+// GET /articles?q=hoc+rails: the same list, most relevant first, plus meta.query
+{ "articles": [ ... ], "meta": { "page": 1, "per_page": 10, "total_count": 1, "total_pages": 1, "query": "hoc rails" } }
 
 // An article in a list (GET /articles, GET /users/:username): "excerpt" instead of "body"
 { "id": 8, "title": "...", "excerpt": "Hello Some Markdown...", "status": "public", "user_id": 1,
