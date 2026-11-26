@@ -10,8 +10,11 @@ class Article < ApplicationRecord
     detail: { resize_to_limit: [ 1600, 900 ] } # uncropped, for the article page
   }
 
+  # The body is raw Markdown, stored exactly as typed and never rendered here.
+  BODY_LENGTH = 10..50_000
+
   validates :title, presence: true
-  validates :body, presence: true, length: { minimum: 10 }
+  validates :body, presence: true, length: { minimum: BODY_LENGTH.min, maximum: BODY_LENGTH.max }
 
   # Everyone sees public articles; a signed-in user also sees all of their own
   # (private and archived included).

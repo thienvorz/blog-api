@@ -16,6 +16,16 @@ class Api::V1::UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal({ "page" => 1, "per_page" => 10, "total_count" => 1, "total_pages" => 1 }, json["meta"])
   end
 
+  test "show lists articles with a plain-text excerpt instead of the Markdown body" do
+    articles(:alice_public).update!(body: "## Intro\n\nA **public** article with [a link](https://example.com).")
+
+    get api_v1_user_path("alice"), as: :json
+
+    article = json["articles"].first
+    assert_equal %w[author cover_image created_at excerpt id status title updated_at user_id], article.keys.sort
+    assert_equal "Intro A public article with a link.", article["excerpt"]
+  end
+
   test "show never exposes the email, even to the profile's owner" do
     [ {}, auth_headers(@alice) ].each do |headers|
       get api_v1_user_path("alice"), headers: headers, as: :json

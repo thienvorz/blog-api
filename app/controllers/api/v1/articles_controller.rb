@@ -14,7 +14,7 @@ module Api
         articles, meta = paginate(scope)
 
         render json: {
-          articles: articles.with_serialized_associations.map { |article| ArticleSerializer.call(article) },
+          articles: articles.with_serialized_associations.map { |article| ArticleSerializer.list_item(article) },
           meta: meta
         }
       end

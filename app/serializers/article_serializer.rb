@@ -1,12 +1,24 @@
 module ArticleSerializer
   module_function
 
-  # Preload with Article.with_serialized_associations when serializing many.
+  # A single article (show, create, update): the full body, raw Markdown
+  # exactly as stored. The API never renders it to HTML.
   def call(article)
+    attributes(article, body: article.body)
+  end
+
+  # An article in a list (index, user profile): a short plain-text excerpt
+  # instead of the body, to keep list responses small.
+  # Preload with Article.with_serialized_associations when serializing many.
+  def list_item(article)
+    attributes(article, excerpt: MarkdownExcerpt.call(article.body))
+  end
+
+  def attributes(article, text)
     {
       id: article.id,
       title: article.title,
-      body: article.body,
+      **text,
       status: article.status,
       user_id: article.user_id,
       author: UserSerializer.author(article.user),

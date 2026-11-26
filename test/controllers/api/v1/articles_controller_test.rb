@@ -1,6 +1,17 @@
 require "test_helper"
 
 class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
+  # Raw Markdown, including inline HTML, exactly as a user might type it.
+  MARKDOWN_BODY = <<~MD
+    # Hello *world*
+
+    Some **bold** text with [a link](https://example.com) and <b>inline HTML</b>.
+
+    ```js
+    alert("hidden")
+    ```
+  MD
+
   setup do
     @alice = users(:alice)
     @bob = users(:bob)
@@ -8,6 +19,10 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
 
   def ids
     json["articles"].map { |article| article["id"] }
+  end
+
+  def article_in_list(id)
+    json["articles"].find { |article| article["id"] == id }
   end
 
   # --- GET /api/v1/articles --------------------------------------------------
@@ -19,7 +34,7 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "application/json", response.media_type
     assert_equal [ articles(:bob_public).id, articles(:alice_public).id ], ids
     assert_equal({ "page" => 1, "per_page" => 10, "total_count" => 2, "total_pages" => 1 }, json["meta"])
-    assert_equal %w[author body cover_image created_at id status title updated_at user_id], json["articles"].first.keys.sort
+    assert_equal %w[author cover_image created_at excerpt id status title updated_at user_id], json["articles"].first.keys.sort
     assert_equal({ "id" => @bob.id, "username" => "Bob_Builder", "avatar" => nil }, json["articles"].first["author"])
     assert_nil json["articles"].first["cover_image"]
   end
@@ -36,6 +51,26 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
   test "index does not show other users' private articles" do
     get api_v1_articles_path, headers: auth_headers(@bob), as: :json
     assert_not_includes ids, articles(:alice_private).id
+  end
+
+  test "index returns a plain-text excerpt instead of the Markdown body" do
+    article = @alice.articles.create!(title: "Markdown", body: MARKDOWN_BODY)
+
+    get api_v1_articles_path, as: :json
+
+    listed = article_in_list(article.id)
+    assert_not listed.key?("body")
+    assert_equal "Hello world Some bold text with a link and inline HTML.", listed["excerpt"]
+  end
+
+  test "index truncates long excerpts on a word boundary" do
+    article = @alice.articles.create!(title: "Long", body: "lorem ipsum " * 1_000)
+
+    get api_v1_articles_path, as: :json
+
+    excerpt = article_in_list(article.id)["excerpt"]
+    assert_operator excerpt.length, :<=, MarkdownExcerpt::DEFAULT_LENGTH
+    assert_match(/\A(lorem ipsum )*lorem( ipsum)?…\z/, excerpt)
   end
 
   test "index paginates with page and per_page" do
@@ -71,6 +106,16 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
     assert_response :ok
     assert_equal "Alice public", json["title"]
     assert_equal @alice.id, json["user_id"]
+  end
+
+  test "show returns the full raw Markdown body, not rendered HTML or an excerpt" do
+    article = @alice.articles.create!(title: "Markdown", body: MARKDOWN_BODY)
+
+    get api_v1_article_path(article), as: :json
+
+    assert_response :ok
+    assert_equal %w[author body cover_image created_at id status title updated_at user_id], json.keys.sort
+    assert_equal MARKDOWN_BODY, json["body"]
   end
 
   test "show returns a private article to its author" do
@@ -123,6 +168,26 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ "can't be blank" ], json.dig("errors", "title")
     assert_equal [ "is too short (minimum is 10 characters)" ], json.dig("errors", "body")
     assert_equal [ "is not included in the list" ], json.dig("errors", "status")
+  end
+
+  test "create accepts a body at the maximum length and returns it unchanged" do
+    body = "#{MARKDOWN_BODY}#{"x" * (Article::BODY_LENGTH.max - MARKDOWN_BODY.length)}"
+
+    post api_v1_articles_path, params: { article: { title: "Long", body: body } }, headers: auth_headers(@alice), as: :json
+
+    assert_response :created
+    assert_equal body, json["body"]
+    assert_equal body, Article.find(json["id"]).body
+  end
+
+  test "create rejects a body over the maximum length" do
+    assert_no_difference "Article.count" do
+      post api_v1_articles_path,
+           params: { article: { title: "Too long", body: "x" * (Article::BODY_LENGTH.max + 1) } },
+           headers: auth_headers(@alice), as: :json
+    end
+    assert_response :unprocessable_content
+    assert_equal({ "errors" => { "body" => [ "is too long (maximum is 50000 characters)" ] } }, json)
   end
 
   # PostgreSQL cannot store NUL bytes; the pg driver would raise (a 500).
