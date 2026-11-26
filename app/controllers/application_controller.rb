@@ -3,6 +3,13 @@ class ApplicationController < ActionController::API
 
   class Forbidden < StandardError; end
 
+  # Unique indexes back up the uniqueness validations; two concurrent requests
+  # can both pass validation, and the loser would otherwise get a 500.
+  UNIQUE_INDEX_FIELDS = {
+    "index_users_on_email" => :email,
+    "index_users_on_lower_username" => :username
+  }.freeze
+
   rescue_from ActiveRecord::RecordNotFound do |error|
     resource = error.model.presence&.underscore || "record"
     render_errors({ resource => [ "not found" ] }, status: :not_found)
@@ -14,6 +21,13 @@ class ApplicationController < ActionController::API
 
   rescue_from Forbidden do |error|
     render_errors({ base: [ error.message ] }, status: :forbidden)
+  end
+
+  rescue_from ActiveRecord::RecordNotUnique do |error|
+    field = UNIQUE_INDEX_FIELDS.find { |index, _field| error.message.include?(index) }&.last
+    raise error unless field
+
+    render_errors({ field => [ "has already been taken" ] }, status: :unprocessable_content)
   end
 
   before_action :reject_null_bytes

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_25_141003) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_25_141006) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -78,7 +78,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_25_141003) do
     t.string "password_digest", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "username", null: false
+    t.index "lower((username)::text)", name: "index_users_on_lower_username", unique: true
     t.index ["email"], name: "index_users_on_email", unique: true
+    t.check_constraint "username::text ~ '^[A-Za-z0-9_]{3,30}$'::text", name: "users_username_format"
   end
 
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"

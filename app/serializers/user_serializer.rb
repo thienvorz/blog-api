@@ -2,7 +2,7 @@ module UserSerializer
   module_function
 
   def call(user)
-    { id: user.id, email: user.email, created_at: user.created_at }
+    { id: user.id, username: user.username, email: user.email, created_at: user.created_at }
   end
 
   # Response body for signup/login: the plaintext token is only ever shown here.

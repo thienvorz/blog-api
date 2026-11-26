@@ -1,6 +1,10 @@
 require "test_helper"
 
 class UserTest < ActiveSupport::TestCase
+  def build_user(**attrs)
+    User.new(username: "new_user", email: "new@example.com", password: "password123", **attrs)
+  end
+
   test "normalizes email and enforces case-insensitive uniqueness" do
     user = User.new(email: "  ALICE@Example.COM ", password: "password123")
     assert_equal "alice@example.com", user.email
@@ -11,5 +15,31 @@ class UserTest < ActiveSupport::TestCase
   test "authenticate_by checks the password" do
     assert_equal users(:alice), User.authenticate_by(email: "alice@example.com", password: "password123")
     assert_nil User.authenticate_by(email: "alice@example.com", password: "wrong")
+  end
+
+  test "username is required, 3-30 characters of letters, digits and underscores" do
+    assert build_user.valid?
+    assert build_user(username: "A_b_9").valid?
+    assert build_user(username: "a" * 30).valid?
+
+    assert_includes build_user(username: "").tap(&:validate).errors[:username], "can't be blank"
+    assert_includes build_user(username: "ab").tap(&:validate).errors[:username], "is too short (minimum is 3 characters)"
+    assert_includes build_user(username: "a" * 31).tap(&:validate).errors[:username], "is too long (maximum is 30 characters)"
+    [ "has space", "dash-ed", "dot.ted", "émile", "line\nbreak" ].each do |username|
+      assert_includes build_user(username: username).tap(&:validate).errors[:username],
+                      "may only contain letters, digits and underscores", username.inspect
+    end
+  end
+
+  test "username keeps its case but is unique case-insensitively" do
+    user = build_user(username: "  BOB_builder ")
+    assert_equal "BOB_builder", user.username
+    assert_not user.valid?
+    assert_includes user.errors[:username], "has already been taken"
+  end
+
+  test "find_by_username! ignores case" do
+    assert_equal users(:bob), User.find_by_username!("BOB_BUILDER")
+    assert_raises(ActiveRecord::RecordNotFound) { User.find_by_username!("nobody") }
   end
 end

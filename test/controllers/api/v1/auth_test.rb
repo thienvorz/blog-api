@@ -5,11 +5,13 @@ class Api::V1::AuthTest < ActionDispatch::IntegrationTest
 
   test "signup creates a user and returns a working token" do
     assert_difference [ "User.count", "ApiToken.count" ], 1 do
-      post api_v1_signup_path, params: { user: { email: " New@Example.com ", password: "password123", password_confirmation: "password123" } }, as: :json
+      post api_v1_signup_path, params: { user: { username: " New_User1 ", email: " New@Example.com ", password: "password123", password_confirmation: "password123" } }, as: :json
     end
 
     assert_response :created
+    assert_equal %w[created_at email id username], json["user"].keys.sort
     assert_equal "new@example.com", json.dig("user", "email")
+    assert_equal "New_User1", json.dig("user", "username")
     assert_equal "Bearer", json["token_type"]
     assert json["token"].present?
     assert json["expires_at"].present?
@@ -42,6 +44,34 @@ class Api::V1::AuthTest < ActionDispatch::IntegrationTest
     post api_v1_signup_path, params: { user: { email: "x@example.com" } }, as: :json
     assert_response :unprocessable_content
     assert_includes json.dig("errors", "password"), "can't be blank"
+  end
+
+  test "signup requires a username" do
+    assert_no_difference "User.count" do
+      post api_v1_signup_path, params: { user: { email: "x@example.com", password: "password123" } }, as: :json
+    end
+    assert_response :unprocessable_content
+    assert_equal [ "can't be blank" ], json.dig("errors", "username")
+  end
+
+  test "signup rejects a username taken with different case" do
+    assert_no_difference "User.count" do
+      post api_v1_signup_path, params: { user: { username: "ALICE", email: "x@example.com", password: "password123" } }, as: :json
+    end
+    assert_response :unprocessable_content
+    assert_equal({ "errors" => { "username" => [ "has already been taken" ] } }, json)
+  end
+
+  test "signup validates username length and characters" do
+    post api_v1_signup_path, params: { user: { username: "ab", email: "x@example.com", password: "password123" } }, as: :json
+    assert_equal [ "is too short (minimum is 3 characters)" ], json.dig("errors", "username")
+
+    post api_v1_signup_path, params: { user: { username: "a" * 31, email: "x@example.com", password: "password123" } }, as: :json
+    assert_equal [ "is too long (maximum is 30 characters)" ], json.dig("errors", "username")
+
+    post api_v1_signup_path, params: { user: { username: "no-dashes.or spaces", email: "x@example.com", password: "password123" } }, as: :json
+    assert_response :unprocessable_content
+    assert_equal [ "may only contain letters, digits and underscores" ], json.dig("errors", "username")
   end
 
   test "signup returns 400 when the user param is missing" do

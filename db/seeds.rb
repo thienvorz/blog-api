@@ -10,7 +10,8 @@ end
 
 DEMO_PASSWORD = "password123".freeze
 
-USERS = %w[alice@example.com bob@example.com carol@example.com].freeze
+# email => username
+USERS = { "alice@example.com" => "alice", "bob@example.com" => "bob", "carol@example.com" => "carol" }.freeze
 
 # [author, title, status, body, created N days ago]
 ARTICLES = [
@@ -42,9 +43,9 @@ COMMENTS = [
 ].freeze
 
 ActiveRecord::Base.transaction do
-  users = USERS.to_h do |email|
+  users = USERS.to_h do |email, username|
     user = User.find_or_initialize_by(email: email)
-    user.update!(password: DEMO_PASSWORD, password_confirmation: DEMO_PASSWORD)
+    user.update!(username: username, password: DEMO_PASSWORD, password_confirmation: DEMO_PASSWORD)
     [ email, user ]
   end
 
@@ -63,4 +64,4 @@ end
 puts "Seeded #{User.count} users, #{Article.count} articles, #{Comment.count} comments."
 puts
 puts "Log in with any of these accounts:"
-USERS.each { |email| puts "  #{email.ljust(20)} password: #{DEMO_PASSWORD}" }
+USERS.each { |email, username| puts "  #{email.ljust(20)} username: #{username.ljust(6)} password: #{DEMO_PASSWORD}" }

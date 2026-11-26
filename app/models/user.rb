@@ -1,13 +1,26 @@
 class User < ApplicationRecord
+  USERNAME_FORMAT = /\A[A-Za-z0-9_]+\z/
+
   has_secure_password
 
   has_many :articles, dependent: :destroy
   has_many :api_tokens, dependent: :delete_all
 
   normalizes :email, with: ->(email) { email.strip.downcase }
+  # Case is kept for display; uniqueness ignores it (unique index on lower(username)).
+  normalizes :username, with: ->(username) { username.strip }
 
   validates :email, presence: true,
                     uniqueness: true,
                     format: { with: URI::MailTo::EMAIL_REGEXP, allow_blank: true }
+  validates :username, presence: true,
+                       length: { in: 3..30, allow_blank: true },
+                       format: { with: USERNAME_FORMAT, message: "may only contain letters, digits and underscores", allow_blank: true },
+                       uniqueness: { case_sensitive: false }
   validates :password, length: { minimum: 8 }, allow_nil: true
+
+  # Case-insensitive lookup; uses index_users_on_lower_username.
+  def self.find_by_username!(username)
+    find_by!("lower(username) = ?", username.to_s.downcase)
+  end
 end

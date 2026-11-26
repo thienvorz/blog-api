@@ -1,7 +1,9 @@
 alice:
+  username: alice
   email: alice@example.com
   password_digest: <%= BCrypt::Password.create("password123", cost: BCrypt::Engine::MIN_COST) %>
 
 bob:
+  username: Bob_Builder
   email: bob@example.com
   password_digest: <%= BCrypt::Password.create("password123", cost: BCrypt::Engine::MIN_COST) %>
