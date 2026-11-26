@@ -10,9 +10,21 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_26_120003) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_26_130002) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
+  enable_extension "unaccent"
+
+  # Functions defined by migrations (see config/initializers/schema_dumper_functions.rb).
+  execute <<~'SQL'
+    CREATE OR REPLACE FUNCTION public.immutable_unaccent(text)
+     RETURNS text
+     LANGUAGE sql
+     IMMUTABLE PARALLEL SAFE STRICT
+    BEGIN ATOMIC
+     SELECT public.unaccent('public.unaccent'::regdictionary, $1) AS unaccent;
+    END
+  SQL
 
   create_table "active_storage_attachments", force: :cascade do |t|
     t.string "name", null: false
@@ -49,6 +61,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_120003) do
     t.datetime "updated_at", null: false
     t.string "status", default: "public", null: false
     t.bigint "user_id", null: false
+    t.virtual "search_vector", type: :tsvector, as: "(setweight(to_tsvector('simple'::regconfig, immutable_unaccent((COALESCE(title, ''::character varying))::text)), 'A'::\"char\") || setweight(to_tsvector('simple'::regconfig, immutable_unaccent(COALESCE(body, ''::text))), 'B'::\"char\"))", stored: true
+    t.index ["search_vector"], name: "index_articles_on_search_vector", using: :gin
     t.index ["user_id"], name: "index_articles_on_user_id"
   end
 

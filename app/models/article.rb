@@ -1,6 +1,12 @@
 class Article < ApplicationRecord
+  include PgSearch::Model
   include Visible
   include ImageAttachment
+
+  # search_vector is a generated column used only inside SQL by .search. Ignoring
+  # it keeps it out of INSERT/UPDATE and, since Rails then lists columns
+  # explicitly, out of every SELECT (it can be larger than the body).
+  self.ignored_columns += [ "search_vector" ]
 
   belongs_to :user
   has_many :comments, dependent: :destroy
@@ -21,6 +27,32 @@ class Article < ApplicationRecord
   scope :visible_to, ->(user) {
     user ? publicly_visible.or(where(user_id: user.id)) : publicly_visible
   }
+
+  # Full-text search over the precomputed, GIN-indexed articles.search_vector
+  # (title weight A, body B; see db/migrate/*_add_search_vector_to_articles.rb).
+  # Every whitespace-separated term must match, as a prefix ("rai" finds
+  # "rails"), ignoring case and accents ("hoc" finds "Học"). pg_search quotes
+  # each term as a tsquery literal, so operators like & | ! : in user input
+  # are never parsed as tsquery syntax. Ordered by ts_rank, then newest first.
+  # `against` only documents the weights: with tsvector_column, pg_search reads
+  # the stored column and never builds a tsvector per row.
+  pg_search_scope :search,
+    against: { title: "A", body: "B" },
+    ignoring: :accents,
+    using: { tsearch: { dictionary: "simple", prefix: true, tsvector_column: "search_vector" } },
+    order_within_rank: "articles.created_at DESC, articles.id DESC"
+
+  # Longer search queries are truncated (after whitespace is normalized).
+  SEARCH_QUERY_MAX_LENGTH = 100
+
+  # Normalizes a raw `q` param: Unicode whitespace collapsed and trimmed,
+  # capped at SEARCH_QUERY_MAX_LENGTH characters. Returns nil for anything
+  # that isn't a non-blank string (absent, empty, whitespace-only, array, hash).
+  def self.normalize_search_query(raw)
+    return unless raw.is_a?(String)
+
+    raw.squish.first(SEARCH_QUERY_MAX_LENGTH).rstrip.presence
+  end
 
   # Everything ArticleSerializer touches, to avoid N+1 queries in lists.
   scope :with_serialized_associations, -> {

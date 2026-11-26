@@ -5,6 +5,8 @@ gem "rails", "~> 8.1.4", ">= 8.1.4.1"
 gem "fiddle"
 # Use pg as the database for Active Record
 gem "pg", "~> 1.1"
+# Full-text search scopes over PostgreSQL tsvector/tsquery (Article.search)
+gem "pg_search", "~> 2.4"
 # Use the Puma web server [https://github.com/puma/puma]
 gem "puma", ">= 5.0"
 

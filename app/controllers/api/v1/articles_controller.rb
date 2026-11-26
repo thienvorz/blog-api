@@ -8,10 +8,18 @@ module Api
       before_action :authorize_author!, only: %i[update destroy]
 
       # GET /api/v1/articles?page=1&per_page=10
+      # GET /api/v1/articles?q=hoc+rails  (full-text search, see Article.search)
       # Archived articles are never listed (authors can still fetch them by id).
+      # Without a (non-blank) q, newest first; with q, most relevant first and
+      # meta.query echoes the normalized query.
       def index
-        scope = Article.visible_to(current_user).not_archived.order(created_at: :desc, id: :desc)
+        scope = Article.visible_to(current_user).not_archived
+        query = Article.normalize_search_query(params[:q])
+        # .search adds its own ORDER BY (rank, then newest), so only order here without q.
+        scope = query ? scope.search(query) : scope.order(created_at: :desc, id: :desc)
+
         articles, meta = paginate(scope)
+        meta[:query] = query if query
 
         render json: {
           articles: articles.with_serialized_associations.map { |article| ArticleSerializer.list_item(article) },
