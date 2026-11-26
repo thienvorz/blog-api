@@ -52,4 +52,10 @@ class UserTest < ActiveSupport::TestCase
     assert_not user.valid?
     assert_equal [ "must be a JPEG, PNG or WebP image" ], user.errors[:avatar]
   end
+
+  test "deleting a user keeps their comments on other users' articles, unlinked" do
+    comment = comments(:on_bob)
+    users(:alice).destroy!
+    assert_nil comment.reload.user_id
+  end
 end

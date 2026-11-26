@@ -8,12 +8,15 @@ module Api
       # The article's author sees every comment; everyone else sees public ones.
       def index
         comments = @article.authored_by?(current_user) ? @article.comments : @article.comments.publicly_visible
+        comments = comments.includes(user: { avatar_attachment: :blob })
         render json: { comments: comments.order(:created_at, :id).map { |comment| CommentSerializer.call(comment) } }
       end
 
       # POST /api/v1/articles/:article_id/comments
+      # The comment belongs to the signed-in user; `commenter` (display name)
+      # defaults to their username.
       def create
-        comment = @article.comments.new(comment_params)
+        comment = @article.comments.new(comment_params.merge(user: current_user))
 
         if comment.save
           render json: CommentSerializer.call(comment), status: :created

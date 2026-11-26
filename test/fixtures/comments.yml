@@ -1,3 +1,4 @@
+# Comments without a user predate comments being linked to users.
 public_on_alice:
   article: alice_public
   commenter: Carol
@@ -12,6 +13,7 @@ private_on_alice:
 
 on_bob:
   article: bob_public
-  commenter: Carol
+  user: alice
+  commenter: alice
   body: Hello Bob.
   status: public

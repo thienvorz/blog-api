@@ -17,10 +17,25 @@ class Api::V1::CommentsControllerTest < ActionDispatch::IntegrationTest
     get api_v1_article_comments_path(@article), as: :json
     assert_response :ok
     assert_equal [ comments(:public_on_alice).id ], comment_ids
-    assert_equal %w[article_id body commenter created_at id status updated_at], json["comments"].first.keys.sort
+    assert_equal %w[article_id author body commenter created_at id status updated_at], json["comments"].first.keys.sort
 
     get api_v1_article_comments_path(@article), headers: auth_headers(@bob), as: :json
     assert_equal [ comments(:public_on_alice).id ], comment_ids
+  end
+
+  test "index includes the commenter's username and tiny avatar URL, or null author for legacy comments" do
+    @alice.avatar.attach(io: file_fixture("avatar.png").open, filename: "avatar.png")
+
+    get api_v1_article_comments_path(articles(:bob_public)), as: :json
+
+    author = json.dig("comments", 0, "author")
+    assert_equal %w[avatar_url id username], author.keys.sort
+    assert_equal "alice", author["username"]
+    assert_match ACTIVE_STORAGE_VARIANT_PATH, author["avatar_url"]
+    assert_equal ImageUrls.variant_path(@alice.avatar, :tiny), author["avatar_url"]
+
+    get api_v1_article_comments_path(@article), as: :json
+    assert_nil json.dig("comments", 0, "author")
   end
 
   test "index shows all comments to the article's author" do
@@ -57,13 +72,24 @@ class Api::V1::CommentsControllerTest < ActionDispatch::IntegrationTest
     assert_unauthorized
   end
 
+  test "create links the comment to the current user and defaults commenter to their username" do
+    post api_v1_article_comments_path(@article),
+         params: { comment: { commenter: "", body: "Great read", user_id: @alice.id } },
+         headers: auth_headers(@bob), as: :json
+
+    assert_response :created
+    assert_equal @bob, Comment.find(json["id"]).user
+    assert_equal "Bob_Builder", json["commenter"]
+    assert_equal({ "id" => @bob.id, "username" => "Bob_Builder", "avatar_url" => nil }, json["author"])
+  end
+
   test "create returns 422 with field errors" do
     post api_v1_article_comments_path(@article),
-         params: { comment: { commenter: "", body: "", status: "nope" } },
+         params: { comment: { body: "", status: "nope" } },
          headers: auth_headers(@bob), as: :json
 
     assert_response :unprocessable_content
-    assert_equal [ "can't be blank" ], json.dig("errors", "commenter")
+    assert_nil json.dig("errors", "commenter")
     assert_equal [ "can't be blank" ], json.dig("errors", "body")
     assert_equal [ "is not included in the list" ], json.dig("errors", "status")
   end

@@ -56,8 +56,11 @@ ActiveRecord::Base.transaction do
     [ title, article ]
   end
 
+  # Comments by a demo user ("Bob" -> bob) are linked to them; others stay anonymous.
+  users_by_username = users.values.index_by(&:username)
   COMMENTS.each do |title, commenter, status, body|
-    articles.fetch(title).comments.find_or_initialize_by(commenter: commenter, body: body).update!(status: status)
+    articles.fetch(title).comments.find_or_initialize_by(commenter: commenter, body: body)
+            .update!(status: status, user: users_by_username[commenter.downcase])
   end
 end
 
