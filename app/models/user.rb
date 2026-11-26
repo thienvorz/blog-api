@@ -7,6 +7,8 @@ class User < ApplicationRecord
 
   has_many :articles, dependent: :destroy
   has_many :comments, dependent: :nullify
+  # Likes the user gave (on anyone's articles). The foreign key also cascades.
+  has_many :likes, dependent: :delete_all
   has_many :refresh_tokens, dependent: :delete_all
 
   has_one_attached_image :avatar, variants: {

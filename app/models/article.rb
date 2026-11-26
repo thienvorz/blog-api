@@ -10,6 +10,8 @@ class Article < ApplicationRecord
 
   belongs_to :user
   has_many :comments, dependent: :destroy
+  # One DELETE for all of them (the foreign key also cascades in the database).
+  has_many :likes, dependent: :delete_all
 
   has_one_attached_image :cover_image, variants: {
     card: { resize_to_fill: [ 800, 450 ] },   # 16:9 crop for list cards
