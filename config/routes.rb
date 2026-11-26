@@ -5,6 +5,13 @@ Rails.application.routes.draw do
       post "login", to: "sessions#create"
       delete "logout", to: "sessions#destroy"
 
+      # The current user's own profile.
+      resource :me, only: %i[show update], controller: "profiles"
+      patch "me/password", to: "passwords#update", as: :me_password
+
+      # Public profiles, looked up case-insensitively by username.
+      get "users/:username", to: "users#show", as: :user
+
       resources :articles, only: %i[index show create update destroy] do
         resources :comments, only: %i[index create destroy]
       end
