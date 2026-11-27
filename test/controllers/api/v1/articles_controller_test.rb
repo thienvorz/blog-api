@@ -379,6 +379,23 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "private", articles(:alice_public).reload.status
   end
 
+  test "the slug comes from the title, never from the client" do
+    post api_v1_articles_path, params: { article: { title: "Học Rails", body: "A brand new article.", slug: "forged" } },
+         headers: auth_headers(@alice), as: :json
+    assert_response :created
+    assert_equal "hoc-rails", Article.find(json["id"]).slug
+
+    patch api_v1_article_path(articles(:alice_public)), params: { article: { title: "Đổi tên", slug: "forged" } },
+          headers: auth_headers(@alice), as: :json
+    assert_response :ok
+    assert_equal "doi-ten", articles(:alice_public).reload.slug
+
+    patch api_v1_article_path(articles(:alice_public)), params: { article: { slug: "forged" } },
+          headers: auth_headers(@alice), as: :json
+    assert_response :ok
+    assert_equal "doi-ten", articles(:alice_public).reload.slug
+  end
+
   test "update via PUT also works" do
     put api_v1_article_path(articles(:alice_public)), params: { article: { title: "Put" } }, headers: auth_headers(@alice), as: :json
     assert_response :ok

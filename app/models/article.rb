@@ -26,6 +26,12 @@ class Article < ApplicationRecord
   validates :title, presence: true
   validates :body, presence: true, length: { minimum: BODY_LENGTH.min, maximum: BODY_LENGTH.max }
 
+  # The URL slug, made from the title by Slugger ("hoc-rails-co-ban"). Only for
+  # display: articles are found by id, so it is not unique. It follows the
+  # title, and old links keep working because the id stays the same. Never set
+  # by clients. update_all(title: ...) skips this callback.
+  before_validation :assign_slug, if: -> { new_record? || will_save_change_to_title? }
+
   # Everyone sees public articles; a signed-in user also sees all of their own
   # (private and archived included).
   scope :visible_to, ->(user) {
@@ -83,4 +89,9 @@ class Article < ApplicationRecord
   def authored_by?(user)
     user.present? && user_id == user.id
   end
+
+  private
+    def assign_slug
+      self.slug = Slugger.call(title)
+    end
 end

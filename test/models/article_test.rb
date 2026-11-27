@@ -51,4 +51,48 @@ class ArticleTest < ActiveSupport::TestCase
 
     assert_equal [ 0, 0 ], [ article.likes_count, article.comments_count ]
   end
+
+  # --- slug --------------------------------------------------------------------
+
+  test "fixture slugs match their titles" do
+    Article.find_each do |article|
+      assert_equal Slugger.call(article.title), article.slug, "slug of #{article.title}"
+    end
+  end
+
+  test "a new article gets its slug from the title" do
+    article = users(:alice).articles.create!(title: "Học Rails cơ bản", body: "A brand new article.")
+
+    assert_equal "hoc-rails-co-ban", article.reload.slug
+  end
+
+  test "the slug follows the title" do
+    article = articles(:alice_public)
+    article.update!(title: "Đường đi của request")
+
+    assert_equal "duong-di-cua-request", article.reload.slug
+  end
+
+  test "the slug is left alone when the title does not change" do
+    article = articles(:alice_public)
+    article.update_columns(slug: "hand-made")
+    article.update!(body: "Only the body changes here.", status: "private")
+
+    assert_equal "hand-made", article.reload.slug
+  end
+
+  test "a slug assigned directly is replaced by the title's" do
+    article = users(:alice).articles.create!(title: "Real title", slug: "forged", body: "A brand new article.")
+    assert_equal "real-title", article.slug
+
+    article.update!(title: "Other title", slug: "forged-again")
+    assert_equal "other-title", article.slug
+  end
+
+  test "an invalid article still gets a slug, for its error response" do
+    article = users(:alice).articles.new(title: "", body: "x")
+
+    assert_not article.valid?
+    assert_equal Slugger::DEFAULT, article.slug
+  end
 end

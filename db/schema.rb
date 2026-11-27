@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_26_150001) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_27_150002) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "unaccent"
@@ -64,6 +64,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_26_150001) do
     t.virtual "search_vector", type: :tsvector, as: "(setweight(to_tsvector('simple'::regconfig, immutable_unaccent((COALESCE(title, ''::character varying))::text)), 'A'::\"char\") || setweight(to_tsvector('simple'::regconfig, immutable_unaccent(COALESCE(body, ''::text))), 'B'::\"char\"))", stored: true
     t.integer "likes_count", default: 0, null: false
     t.integer "comments_count", default: 0, null: false
+    t.string "slug"
     t.index ["search_vector"], name: "index_articles_on_search_vector", using: :gin
     t.index ["user_id"], name: "index_articles_on_user_id"
   end
