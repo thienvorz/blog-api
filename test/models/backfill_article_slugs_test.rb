@@ -2,8 +2,12 @@ require "test_helper"
 require Rails.root.join("db/migrate/20261127150002_backfill_article_slugs")
 
 # The data migration has already run against the test schema, so these tests
-# empty some slugs again and rerun its #up (rolled back with the test).
+# empty some slugs again and rerun its #up. The column is NOT NULL by now
+# (ChangeArticlesSlugNull), so setup drops that first: PostgreSQL DDL is
+# transactional, and the test transaction rolls it back.
 class BackfillArticleSlugsTest < ActiveSupport::TestCase
+  setup { ActiveRecord::Base.connection.change_column_null(:articles, :slug, true) }
+
   def run_backfill
     ActiveRecord::Migration.suppress_messages { BackfillArticleSlugs.new.up }
   end
