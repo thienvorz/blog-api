@@ -27,6 +27,10 @@ module ArticleSerializer
     {
       id: article.id,
       title: article.title,
+      # For the frontend's URLs (/articles/5-hoc-rails-co-ban). It follows the
+      # title, so a stored link may carry an old slug: compare and redirect.
+      slug: article.slug,
+      path_param: article.path_param,
       **text,
       status: article.status,
       user_id: article.user_id,

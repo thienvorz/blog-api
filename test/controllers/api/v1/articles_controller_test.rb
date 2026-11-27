@@ -34,7 +34,7 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "application/json", response.media_type
     assert_equal [ articles(:bob_public).id, articles(:alice_public).id ], ids
     assert_equal({ "page" => 1, "per_page" => 10, "total_count" => 2, "total_pages" => 1 }, json["meta"])
-    assert_equal %w[author comments_count cover_image created_at excerpt id liked_by_me likes_count status title updated_at user_id], json["articles"].first.keys.sort
+    assert_equal %w[author comments_count cover_image created_at excerpt id liked_by_me likes_count path_param slug status title updated_at user_id], json["articles"].first.keys.sort
     assert_equal({ "id" => @bob.id, "username" => "Bob_Builder", "avatar" => nil }, json["articles"].first["author"])
     assert_nil json["articles"].first["cover_image"]
   end
@@ -114,7 +114,7 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
     get api_v1_article_path(article), as: :json
 
     assert_response :ok
-    assert_equal %w[author body comments_count cover_image created_at id liked_by_me likes_count status title updated_at user_id], json.keys.sort
+    assert_equal %w[author body comments_count cover_image created_at id liked_by_me likes_count path_param slug status title updated_at user_id], json.keys.sort
     assert_equal MARKDOWN_BODY, json["body"]
   end
 
@@ -140,7 +140,7 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
 
   # --- :id as "<id>-<slug>" (Article.find_by_param!) ----------------------------
 
-  test "show accepts the id alone, with its slug, or with a stale slug" do
+  test "show accepts the id alone, with its slug, or with a stale slug, and always returns the current slug" do
     article = articles(:alice_public)
 
     [ article.id.to_s, "#{article.id}-alice-public", "#{article.id}-slug-sai-hoac-cu" ].each do |param|
@@ -148,7 +148,37 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
 
       assert_response :ok, param
       assert_equal article.id, json["id"], param
+      assert_equal "alice-public", json["slug"], param
+      assert_equal "#{article.id}-alice-public", json["path_param"], param
     end
+  end
+
+  test "create and update return the slug, which follows the title" do
+    post api_v1_articles_path, params: { article: { title: "Học Rails cơ bản", body: "A brand new article." } },
+         headers: auth_headers(@alice), as: :json
+    assert_response :created
+    id = json["id"]
+    assert_equal "hoc-rails-co-ban", json["slug"]
+    assert_equal "#{id}-hoc-rails-co-ban", json["path_param"]
+    # Location stays on the plain id.
+    assert_equal api_v1_article_url(id), response.location
+
+    patch api_v1_article_path(id), params: { article: { title: "Đường đi của request" } }, headers: auth_headers(@alice), as: :json
+    assert_equal "#{id}-duong-di-cua-request", json["path_param"]
+
+    # The old link still finds the article, with the new slug.
+    get api_v1_article_path(id: "#{id}-hoc-rails-co-ban"), as: :json
+    assert_response :ok
+    assert_equal "#{id}-duong-di-cua-request", json["path_param"]
+  end
+
+  test "index items include the slug and path_param" do
+    get api_v1_articles_path, as: :json
+
+    article = articles(:bob_public)
+    item = article_in_list(article.id)
+    assert_equal "bob-public", item["slug"]
+    assert_equal "#{article.id}-bob-public", item["path_param"]
   end
 
   test "show returns a 404 JSON error for a param that does not start with an id" do

@@ -22,8 +22,9 @@ class Api::V1::UsersControllerTest < ActionDispatch::IntegrationTest
     get api_v1_user_path("alice"), as: :json
 
     article = json["articles"].first
-    assert_equal %w[author comments_count cover_image created_at excerpt id liked_by_me likes_count status title updated_at user_id], article.keys.sort
+    assert_equal %w[author comments_count cover_image created_at excerpt id liked_by_me likes_count path_param slug status title updated_at user_id], article.keys.sort
     assert_equal "Intro A public article with a link.", article["excerpt"]
+    assert_equal "#{articles(:alice_public).id}-alice-public", article["path_param"]
   end
 
   test "show sets liked_by_me for the signed-in viewer and false for guests" do

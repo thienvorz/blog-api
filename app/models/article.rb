@@ -103,6 +103,13 @@ class Article < ApplicationRecord
     find(id)
   end
 
+  # "5-hoc-rails-co-ban": the frontend's URL segment for this article, which
+  # find_by_param! reads back. Not to_param: route helpers and the Location
+  # header keep the plain id.
+  def path_param
+    "#{id}-#{slug}"
+  end
+
   def authored_by?(user)
     user.present? && user_id == user.id
   end
