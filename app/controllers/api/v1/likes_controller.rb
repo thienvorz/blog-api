@@ -23,7 +23,7 @@ module Api
         # Same rule as ArticlesController#show: articles the caller may not
         # see are a 404, so liking can't be used to probe for private ids.
         def set_article
-          @article = Article.visible_to(current_user).find(params[:article_id])
+          @article = Article.visible_to(current_user).find_by_param!(params[:article_id])
         end
 
         # { liked, likes_count }. The counter is read back from the database

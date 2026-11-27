@@ -138,6 +138,69 @@ class Api::V1::ArticlesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ "not found" ], json.dig("errors", "article")
   end
 
+  # --- :id as "<id>-<slug>" (Article.find_by_param!) ----------------------------
+
+  test "show accepts the id alone, with its slug, or with a stale slug" do
+    article = articles(:alice_public)
+
+    [ article.id.to_s, "#{article.id}-alice-public", "#{article.id}-slug-sai-hoac-cu" ].each do |param|
+      get api_v1_article_path(id: param), as: :json
+
+      assert_response :ok, param
+      assert_equal article.id, json["id"], param
+    end
+  end
+
+  test "show returns a 404 JSON error for a param that does not start with an id" do
+    id = articles(:alice_public).id
+
+    [ "abc", "0-x", "0#{id}", "#{id}abc", "x-#{id}" ].each do |param|
+      get api_v1_article_path(id: param), as: :json
+
+      assert_response :not_found, param
+      assert_equal({ "errors" => { "article" => [ "not found" ] } }, json, param)
+    end
+  end
+
+  test "show returns 404 for someone else's private article by id-slug too" do
+    param = "#{articles(:alice_private).id}-alice-private"
+
+    get api_v1_article_path(id: param), as: :json
+    assert_response :not_found
+
+    get api_v1_article_path(id: param), headers: auth_headers(@bob), as: :json
+    assert_response :not_found
+
+    get api_v1_article_path(id: param), headers: auth_headers(@alice), as: :json
+    assert_response :ok
+  end
+
+  test "update and destroy accept id-slug and reject malformed ids" do
+    article = articles(:alice_public)
+
+    patch api_v1_article_path(id: "#{article.id}abc"), params: { article: { title: "X" } }, headers: auth_headers(@alice), as: :json
+    assert_response :not_found
+    assert_equal "Alice public", article.reload.title
+
+    patch api_v1_article_path(id: "#{article.id}-stale"), params: { article: { title: "Renamed" } }, headers: auth_headers(@alice), as: :json
+    assert_response :ok
+    assert_equal "Renamed", article.reload.title
+
+    delete api_v1_article_path(id: "#{article.id}abc"), headers: auth_headers(@alice), as: :json
+    assert_response :not_found
+
+    delete api_v1_article_path(id: "#{article.id}-renamed"), headers: auth_headers(@alice), as: :json
+    assert_response :no_content
+    assert_not Article.exists?(article.id)
+  end
+
+  test "update of someone else's private article by id-slug returns 404" do
+    patch api_v1_article_path(id: "#{articles(:alice_private).id}-alice-private"),
+          params: { article: { title: "X" } }, headers: auth_headers(@bob), as: :json
+
+    assert_response :not_found
+  end
+
   # --- likes_count, comments_count, liked_by_me -------------------------------
   # Fixtures: bob likes alice_public; alice_public has 1 public and 1 private
   # comment; bob_public has 1 public comment and no likes.

@@ -25,6 +25,27 @@ class Api::V1::LikesControllerTest < ActionDispatch::IntegrationTest
     assert Like.exists?(user: @alice, article: @article)
   end
 
+  test "like and unlike accept id-slug and reject malformed ids" do
+    assert_no_difference("Like.count") do
+      post api_v1_article_like_path(article_id: "#{@article.id}abc"), headers: auth_headers(@alice), as: :json
+    end
+    assert_response :not_found
+
+    post api_v1_article_like_path(article_id: "#{@article.id}-alice-public"), headers: auth_headers(@alice), as: :json
+    assert_response :ok
+    assert_equal({ "liked" => true, "likes_count" => 2 }, json)
+
+    delete api_v1_article_like_path(article_id: "#{@article.id}-stale"), headers: auth_headers(@alice), as: :json
+    assert_response :ok
+    assert_equal({ "liked" => false, "likes_count" => 1 }, json)
+  end
+
+  test "liking someone else's private article by id-slug returns 404" do
+    post api_v1_article_like_path(article_id: "#{articles(:alice_private).id}-alice-private"), headers: auth_headers(@bob), as: :json
+
+    assert_response :not_found
+  end
+
   test "liking twice is not an error and does not add a second like" do
     headers = auth_headers(@alice)
     post api_v1_article_like_path(@article), headers: headers, as: :json

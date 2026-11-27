@@ -89,6 +89,51 @@ class ArticleTest < ActiveSupport::TestCase
     assert_equal "other-title", article.slug
   end
 
+  # --- find_by_param! -----------------------------------------------------------
+
+  test "find_by_param! finds by the leading id, whatever the slug says" do
+    article = articles(:alice_public)
+
+    [ article.id.to_s, "#{article.id}-alice-public", "#{article.id}-old-or-wrong-slug", "#{article.id}-",
+      "#{article.id}-Học-Rails" ].each do |param|
+      assert_equal article, Article.find_by_param!(param), param
+    end
+  end
+
+  test "find_by_param! rejects a param that does not start with an id, without querying" do
+    id = articles(:alice_public).id
+    [ "abc", "", " ", "0", "0-x", "00", "0#{id}", "0#{id}-x", "#{id}abc", "#{id}.5", "#{id}_x", " #{id}", "+#{id}",
+      "-#{id}", "#{id} ", "x-#{id}", "1" * 20, nil, [ id.to_s ], { id: id } ].each do |param|
+      assert_no_queries do
+        assert_raises(ActiveRecord::RecordNotFound, param.inspect) { Article.find_by_param!(param) }
+      end
+    end
+  end
+
+  test "find_by_param! reports the Article model, for the 404 body" do
+    error = assert_raises(ActiveRecord::RecordNotFound) { Article.find_by_param!("abc") }
+
+    assert_equal "Article", error.model
+  end
+
+  test "find_by_param! raises RecordNotFound for a well-formed id of no article, even beyond bigint" do
+    [ "999999999", "999999999-x", "9" * 19 ].each do |param|
+      assert_raises(ActiveRecord::RecordNotFound, param) { Article.find_by_param!(param) }
+    end
+  end
+
+  test "find_by_param! respects the scope it is called on" do
+    param = "#{articles(:alice_private).id}-alice-private"
+
+    assert_raises(ActiveRecord::RecordNotFound) { Article.visible_to(users(:bob)).find_by_param!(param) }
+    assert_raises(ActiveRecord::RecordNotFound) { Article.visible_to(nil).find_by_param!(param) }
+    assert_equal articles(:alice_private), Article.visible_to(users(:alice)).find_by_param!(param)
+  end
+
+  test "PARAM_FORMAT is linear-time" do
+    assert Regexp.linear_time?(Article::PARAM_FORMAT)
+  end
+
   test "an invalid article still gets a slug, for its error response" do
     article = users(:alice).articles.new(title: "", body: "x")
 

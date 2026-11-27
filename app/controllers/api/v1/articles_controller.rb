@@ -27,11 +27,13 @@ module Api
         }
       end
 
-      # GET /api/v1/articles/:id
+      # GET /api/v1/articles/:id   (:id is "5" or "5-any-slug", see Article.find_by_param!)
       # The article, its author, avatar and cover in one query; liked_by_me in
-      # a second (none for guests). Same visibility rule as set_article.
+      # a second (none for guests). Same visibility rule as set_article. A stale
+      # slug is not an error and never redirects: the frontend compares it with
+      # the article's current one.
       def show
-        article = Article.visible_to(current_user).with_serialized_associations_joined.find(params[:id])
+        article = Article.visible_to(current_user).with_serialized_associations_joined.find_by_param!(params[:id])
         render json: ArticleSerializer.call(article, liked_by_me: Like.liked?(current_user, article))
       end
 
@@ -68,7 +70,7 @@ module Api
         # Articles the caller may not see are reported as 404, not 403, so
         # private article ids are not leaked.
         def set_article
-          @article = Article.visible_to(current_user).find(params[:id])
+          @article = Article.visible_to(current_user).find_by_param!(params[:id])
         end
 
         def authorize_author!

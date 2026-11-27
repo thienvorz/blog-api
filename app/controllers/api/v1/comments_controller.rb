@@ -38,7 +38,7 @@ module Api
 
       private
         def set_article
-          @article = Article.visible_to(current_user).find(params[:article_id])
+          @article = Article.visible_to(current_user).find_by_param!(params[:article_id])
         end
 
         def comment_params

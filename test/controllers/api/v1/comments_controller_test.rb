@@ -23,6 +23,34 @@ class Api::V1::CommentsControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ comments(:public_on_alice).id ], comment_ids
   end
 
+  test "the article accepts id-slug and rejects malformed ids" do
+    get api_v1_article_comments_path(article_id: "#{@article.id}-alice-public"), as: :json
+    assert_response :ok
+    assert_equal [ comments(:public_on_alice).id ], comment_ids
+
+    get api_v1_article_comments_path(article_id: "#{@article.id}abc"), as: :json
+    assert_response :not_found
+    assert_equal [ "not found" ], json.dig("errors", "article")
+
+    assert_difference("Comment.count", 1) do
+      post api_v1_article_comments_path(article_id: "#{@article.id}-stale"),
+           params: { comment: { body: "Via id-slug" } }, headers: auth_headers(@bob), as: :json
+    end
+    assert_response :created
+
+    comment = comments(:public_on_alice)
+    assert_difference("Comment.count", -1) do
+      delete api_v1_article_comment_path(article_id: "#{@article.id}-alice-public", id: comment.id), headers: auth_headers(@alice), as: :json
+    end
+    assert_response :no_content
+  end
+
+  test "comments of someone else's private article by id-slug return 404" do
+    get api_v1_article_comments_path(article_id: "#{articles(:alice_private).id}-alice-private"), headers: auth_headers(@bob), as: :json
+
+    assert_response :not_found
+  end
+
   test "index includes the commenter's username and tiny avatar URL, or null author for legacy comments" do
     @alice.avatar.attach(io: file_fixture("avatar.png").open, filename: "avatar.png")
 

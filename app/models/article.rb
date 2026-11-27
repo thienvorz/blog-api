@@ -86,6 +86,23 @@ class Article < ApplicationRecord
   # singular (belongs_to/has_one), so the join never multiplies rows.
   scope :with_serialized_associations_joined, -> { eager_load(SERIALIZED_ASSOCIATIONS).strict_loading }
 
+  # A URL param: "<id>" or "<id>-<slug>" (the frontend's "5-hoc-rails-co-ban").
+  # Only the leading id counts; the slug part may be stale or anything at all.
+  # The id is 1 to 19 digits (bigint) without a leading zero.
+  PARAM_FORMAT = /\A([1-9][0-9]{0,18})(?:-|\z)/
+
+  # Finds an article by a URL param (see PARAM_FORMAT). Call it on a scope so
+  # the visibility rule applies: Article.visible_to(user).find_by_param!(id).
+  # Raises RecordNotFound (404) for a param that doesn't start with an id
+  # ("abc", "0-x", "5abc"), without querying. Never use to_i here: "abc".to_i
+  # is 0 and "5abc".to_i is 5.
+  def self.find_by_param!(param)
+    id = PARAM_FORMAT.match(param.to_s)&.captures&.first
+    raise ActiveRecord::RecordNotFound.new("Couldn't find Article: malformed id", name) unless id
+
+    find(id)
+  end
+
   def authored_by?(user)
     user.present? && user_id == user.id
   end
