@@ -2,7 +2,10 @@ source "https://rubygems.org"
 
 # Bundle edge Rails instead: gem "rails", github: "rails/rails", branch: "main"
 gem "rails", "~> 8.1.4", ">= 8.1.4.1"
-gem "fiddle"
+# Windows only: Ruby 4.0 no longer ships fiddle as a default gem, but Ruby's
+# Windows libraries (win32/registry, used by resolv) still require it. On Linux
+# it would need libffi-dev to compile, and nothing there uses it.
+gem "fiddle", platforms: %i[ windows ]
 # Use pg as the database for Active Record
 gem "pg", "~> 1.1"
 # Full-text search scopes over PostgreSQL tsvector/tsquery (Article.search)
