@@ -84,6 +84,19 @@ reports "Migrations are pending" instead.
 Uploaded test files go to `tmp/storage` and are deleted after the run. Fixture
 images live in `test/fixtures/files`.
 
+`test/integration/list_query_counts_test.rb` checks that list endpoints have
+no N+1 queries: a page of 20 records must take exactly as many SQL queries as
+a page of 2.
+
+To count queries by hand in development, create 20 demo articles. Each one has
+a cover image, an author with an avatar, and a title starting with
+`[N+1 demo]`. Then read the SQL lines of one request in `log/development.log`.
+
+```powershell
+ruby bin\rails demo_articles:create   # idempotent; users nplus1_demo_1..4, password password123
+ruby bin\rails demo_articles:remove   # deletes only those users, their articles and images
+```
+
 ## Working with the database
 
 Open a `psql` shell inside the container:
@@ -308,6 +321,9 @@ with **O** require an allowed `Origin` header. Errors always look like
 | POST           | `/articles`                           | yes  | `article[title, body, status, cover_image]`; `body` is Markdown, 10–50,000 characters |
 | PATCH/PUT      | `/articles/:id`                       | yes  | Author only. Also `article[remove_cover_image]`              |
 | DELETE         | `/articles/:id`                       | yes  | Author only                                                  |
+| POST           | `/articles/:id/like`                  | yes  | Like ([likes](#likes)). Idempotent. 200 `{ liked: true, likes_count }` |
+| DELETE         | `/articles/:id/like`                  | yes  | Unlike. Idempotent. 200 `{ liked: false, likes_count }`      |
+| GET            | `/me/likes?article_ids=1,2,3`         | yes  | Which of these articles you have liked (max 100 ids). `{ liked_article_ids }` |
 | GET            | `/articles/:article_id/comments`      |      |                                                              |
 | POST           | `/articles/:article_id/comments`      | yes  | `comment[body, status, commenter]`; `commenter` is optional and defaults to your username |
 | DELETE         | `/articles/:article_id/comments/:id`  | yes  | Article's author only                                        |
@@ -407,6 +423,59 @@ If Vietnamese text in curl's raw output looks garbled in Windows PowerShell
 5.1, run `[Console]::OutputEncoding = [Text.Encoding]::UTF8` first. The API
 always returns UTF-8. On macOS/Linux use `curl` with the same arguments.
 
+### Likes
+
+Each signed-in user can like an article once.
+
+- **`POST` and `DELETE /articles/:id/like` are idempotent.** Send the state you
+  want: liking an article you already like, or unliking one you don't, is
+  not an error. Both return 200 with `{ "liked": true|false, "likes_count": n }`,
+  where `likes_count` is the current total, including other users' likes
+  that arrived at the same time.
+- Both need a login (401 without one). You can like only articles you can
+  see (the same rule as `GET /articles/:id`), so any other id gives **404**,
+  even for an article that exists. That includes your own private and
+  archived articles.
+- Every article response has **`likes_count`**, **`comments_count`** and
+  **`liked_by_me`**. `comments_count` counts **public comments only**, the
+  ones everybody can see, so the article's author also sees the public count.
+  `liked_by_me` is always `false` for guests.
+- **`GET /me/likes?article_ids=1,2,3`** returns the ids you have liked among
+  the given ones, for example to fill in the hearts on a page rendered as a
+  guest. Ids come back in request order, without duplicates. Unknown ids and
+  articles you can't see are left out silently, never reported as an error.
+  - The value is comma-separated ids; spaces around commas and repeated ids
+    are allowed.
+  - Without `article_ids`, or with anything other than positive integers, the
+    response is 400. More than **100** distinct ids is also 400 with
+    `{"errors":{"article_ids":["must contain at most 100 ids"]}}`.
+    `article_ids=` (empty) returns `[]`.
+- When a user or an article is deleted, its likes are deleted too.
+
+```powershell
+$API = "http://localhost:3000/api/v1"
+# $TOKEN: an access token, see "curl examples (PowerShell)" under Authentication.
+
+# Like article 8 (twice is fine) and unlike it.
+curl.exe -s -X POST "$API/articles/8/like" -H "Authorization: Bearer $TOKEN"
+# {"liked":true,"likes_count":3}
+curl.exe -s -X POST "$API/articles/8/like" -H "Authorization: Bearer $TOKEN"
+# {"liked":true,"likes_count":3}
+curl.exe -s -X DELETE "$API/articles/8/like" -H "Authorization: Bearer $TOKEN"
+# {"liked":false,"likes_count":2}
+
+# Which of these have I liked?
+curl.exe -s "$API/me/likes?article_ids=8,9,12" -H "Authorization: Bearer $TOKEN"
+# {"liked_article_ids":[9,12]}
+
+# The counts and your liked state are in every article response.
+curl.exe -s "$API/articles/8" -H "Authorization: Bearer $TOKEN" |
+  ConvertFrom-Json | Select-Object id, likes_count, comments_count, liked_by_me
+
+# Without a token: 401. A private article of someone else: 404.
+curl.exe -s -o NUL -w "%{http_code}`n" -X POST "$API/articles/8/like"
+```
+
 ### JSON shapes
 
 ```jsonc
@@ -426,6 +495,7 @@ always returns UTF-8. On macOS/Linux use `curl` with the same arguments.
 { "id": 8, "title": "...", "body": "# Hello\n\nSome **Markdown**...", "status": "public", "user_id": 1,
   "author": { "id": 1, "username": "alice", "avatar": { "thumb": "...", "tiny": "..." } },
   "cover_image": { "card": "/rails/active_storage/...", "detail": "/rails/active_storage/..." },
+  "likes_count": 3, "comments_count": 1, "liked_by_me": false,
   "created_at": "...", "updated_at": "..." }
 
 // GET /articles?q=hoc+rails: the same list, most relevant first, plus meta.query
@@ -433,7 +503,14 @@ always returns UTF-8. On macOS/Linux use `curl` with the same arguments.
 
 // An article in a list (GET /articles, GET /users/:username): "excerpt" instead of "body"
 { "id": 8, "title": "...", "excerpt": "Hello Some Markdown...", "status": "public", "user_id": 1,
-  "author": { ... }, "cover_image": { ... }, "created_at": "...", "updated_at": "..." }
+  "author": { ... }, "cover_image": { ... }, "likes_count": 3, "comments_count": 1, "liked_by_me": true,
+  "created_at": "...", "updated_at": "..." }
+
+// POST and DELETE /articles/:id/like
+{ "liked": true, "likes_count": 3 }
+
+// GET /me/likes?article_ids=8,9,12
+{ "liked_article_ids": [ 9, 12 ] }
 
 // A comment ("author" is null for old comments that predate user links)
 { "id": 3, "article_id": 8, "commenter": "bob", "body": "...", "status": "public",
