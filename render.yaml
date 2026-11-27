@@ -1,0 +1,57 @@
+# Render Blueprint for the Rails API. See README "Deploying to Render".
+#
+# Render builds the Dockerfile and runs it as a web service. On every boot
+# bin/docker-entrypoint runs `db:prepare` (loads the schema into an empty
+# database, otherwise migrates), so no pre-deploy command is needed; the free
+# plan has none anyway.
+#
+# Browsers never call this service directly: the Nuxt app on Cloudflare
+# Workers proxies /api/** and /rails/active_storage/** to it.
+services:
+  - type: web
+    name: blog-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # free: sleeps after 15 minutes idle and takes about a minute to wake.
+    # Use starter or above to keep it running.
+    plan: free
+    # Use the region closest to your Neon project (e.g. Neon
+    # aws-ap-southeast-1 = singapore, aws-eu-central-1 = frankfurt,
+    # aws-us-east-2 = ohio, aws-us-west-2 = oregon, aws-us-east-1 = virginia).
+    # It can't be changed after the service is created.
+    region: ohio # Neon project is in aws-us-east-2
+    healthCheckPath: /up
+    envVars:
+      # Thruster (the Dockerfile's CMD) listens on HTTP_PORT and runs Puma on
+      # TARGET_PORT (3000), setting PORT for Puma itself. Render routes
+      # traffic to PORT, 10000 by default, so Thruster must listen there.
+      - key: PORT
+        value: "10000"
+      - key: HTTP_PORT
+        value: "10000"
+
+      # The values below are secrets: Render asks for them when the Blueprint
+      # is created, and they are never stored in this file.
+
+      # Contents of config/master.key (decrypts secret_key_base and
+      # jwt.access_token_secret from config/credentials.yml.enc).
+      - key: RAILS_MASTER_KEY
+        sync: false
+      # Neon *direct* connection string (host without "-pooler"), e.g.
+      # postgresql://USER:PASSWORD@ep-xxx.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require
+      - key: DATABASE_URL
+        sync: false
+      # The frontend's public origin (the Nuxt Worker), e.g. https://blog.example.com.
+      # Comma-separated if there are several. No trailing slash needed.
+      - key: APP_ORIGIN
+        sync: false
+      # Cloudflare R2 (S3 API). Endpoint: https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+      - key: R2_ENDPOINT
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false

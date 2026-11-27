@@ -35,3 +35,7 @@ test:
 production:
   <<: *default
   url: <%= ENV["DATABASE_URL"] %>
+  # The container runs `db:prepare` on boot (bin/docker-entrypoint). On an empty
+  # database that loads schema.rb and would then run db/seeds.rb, which aborts in
+  # production, so the very first deploy would crash. Never seed production.
+  seeds: false

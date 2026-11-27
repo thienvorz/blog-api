@@ -1,4 +1,10 @@
 Rails.application.routes.draw do
+  # Health check for the host (Render's healthCheckPath). 200 once the app has
+  # booted, 500 otherwise; it does not touch the database, so a suspended Neon
+  # compute never fails it. Silenced in the production log
+  # (config.silence_healthcheck_path).
+  get "up" => "rails/health#show", as: :rails_health_check
+
   namespace :api, defaults: { format: :json } do
     namespace :v1 do
       # Login and signup return an access token and set the refresh-token

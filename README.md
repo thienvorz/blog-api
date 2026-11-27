@@ -136,6 +136,9 @@ locally.
 DATABASE_URL=postgres://USER:PASSWORD@HOST/DBNAME?sslmode=require
 ```
 
+Use Neon's **direct** connection string, not the pooled one (see
+[Deploying to Render](#deploying-to-render)).
+
 `db/seeds.rb` refuses to run in production, because it creates accounts with
 known passwords.
 
@@ -656,22 +659,11 @@ changes whenever the image does, so the URLs can be cached forever.
   },
   ```
 
-- **Production:** the Cloudflare Worker in front of the container must
-  forward both prefixes to the Rails container and serve everything else
-  (the frontend build) from its static assets, for example:
-
-  ```js
-  const url = new URL(request.url)
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/rails/active_storage/')) {
-    return getContainer(env.BLOG_API).fetch(request) // the Rails container
-  }
-  return env.ASSETS.fetch(request) // the Vue app
-  ```
-
-  Pass the request through unchanged (method, headers and the multipart
-  body), so uploads to `/api/*` work. Because the image responses are
-  `public, immutable`, the Worker may also cache them at the edge (e.g. with
-  the Cache API) to save container round-trips.
+- **Production:** the Nuxt app on Cloudflare Workers must forward both
+  prefixes to the Rails service on Render and serve everything else itself.
+  See [Deploying to Render](#deploying-to-render) for what that proxy must
+  pass through. Because the image responses are `public, immutable`, the
+  Worker may also cache them at the edge to save round-trips to Render.
 
 Only the read-only variant route is enabled. Active Storage's other routes,
 including its unauthenticated direct-upload endpoint
@@ -700,6 +692,122 @@ Disk service (`storage/`) and tests the `test` one (`tmp/storage`).
 
 Background work (analysing new uploads, deleting replaced or removed images
 from the bucket) uses Active Job's default in-process adapter in production.
+
+## Deploying to Render
+
+Production runs as three pieces:
+
+```
+browser ──► Nuxt on Cloudflare Workers ──/api/**, /rails/active_storage/**──► Rails on Render ──► Neon (PostgreSQL)
+            (TLS ends here; same origin                                       (Docker, this repo)  └► Cloudflare R2 (images)
+             for pages, API and images)
+```
+
+Browsers only ever talk to the Worker's origin, so the API needs no CORS, the
+refresh cookie is first-party, and image URLs stay relative. `render.yaml` is
+a Render Blueprint for the Rails service. It builds the `Dockerfile`, checks
+`GET /up` and runs `db:prepare` on every boot (`bin/docker-entrypoint`): on
+an empty database it loads `db/schema.rb`, otherwise it runs pending
+migrations. Production never seeds (`seeds: false` in `config/database.yml`).
+
+### 1. Neon (PostgreSQL)
+
+1. Create a project in the region you will use on Render (e.g. AWS
+   `ap-southeast-1` with Render `singapore`, `eu-central-1` with `frankfurt`).
+   The Render region can't be changed later.
+2. Create a database, e.g. `blog` (or keep `neondb`).
+3. Copy the **direct** connection string, the one whose host has **no
+   `-pooler`** (turn off "Connection pooling" in the Connect dialog). Rails
+   keeps its own pool of a few persistent connections, and migrations take a
+   session-level advisory lock, which Neon's transaction-mode PgBouncer
+   doesn't support.
+
+The schema enables the `unaccent` extension (used by search). Neon supports
+it, and the database owner Neon creates is allowed to enable it. On the free
+plan the compute suspends when idle, so the first query after a pause takes
+a little longer.
+
+### 2. Cloudflare R2 (images)
+
+1. Create a bucket, e.g. `blog-uploads`. It stays **private**: no public
+   access and no CORS rules (Rails streams every image).
+2. Create an R2 API token with **Object Read & Write** scoped to that bucket.
+3. Note the S3 endpoint `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`
+   (`https://<ACCOUNT_ID>.eu.r2.cloudflarestorage.com` for an EU-jurisdiction
+   bucket).
+
+### 3. Render (Rails)
+
+1. Push this repository to GitHub or GitLab.
+2. In Render: **New → Blueprint**, pick the repository. Render reads
+   `render.yaml` and asks for the secret values:
+
+   | Variable               | Value                                                       |
+   | ---------------------- | ----------------------------------------------------------- |
+   | `RAILS_MASTER_KEY`     | Contents of `config/master.key` (never commit it)            |
+   | `DATABASE_URL`         | The Neon direct connection string                           |
+   | `APP_ORIGIN`           | The frontend's public origin, e.g. `https://blog.example.com` |
+   | `R2_ENDPOINT`          | `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`             |
+   | `R2_BUCKET`            | The bucket name                                              |
+   | `R2_ACCESS_KEY_ID`     | The R2 token's access key id                                 |
+   | `R2_SECRET_ACCESS_KEY` | The R2 token's secret                                        |
+
+   The app **refuses to boot** if `RAILS_MASTER_KEY`, `APP_ORIGIN` or any
+   `R2_*` value is missing, so a misconfigured deploy fails its health check
+   instead of going live. Check the deploy log for the error message.
+3. `PORT` and `HTTP_PORT` are set to `10000` in `render.yaml`: Thruster (the
+   image's `CMD`) listens there and runs Puma on port 3000 behind it. Leave
+   them as they are.
+
+Change `plan` and `region` in `render.yaml` before creating the Blueprint if
+needed. The free plan sleeps after 15 minutes without traffic and takes about
+a minute to wake up. Use `starter` or above for a service that stays up.
+
+Check the deployment directly (this is only for you; browsers go through the
+Worker):
+
+```powershell
+$RENDER = "https://blog-api.onrender.com"   # your service URL
+curl.exe -i "$RENDER/up"
+curl.exe -s "$RENDER/api/v1/articles"
+# Login checks the Origin header, so send the frontend's origin:
+curl.exe -s -X POST "$RENDER/api/v1/login" -H "Origin: https://blog.example.com" `
+  -H "Content-Type: application/json" -d '{\"email\":\"you@example.com\",\"password\":\"...\"}'
+```
+
+Production has no demo accounts. Create the first user through
+`POST /api/v1/signup`.
+
+### 4. The Worker proxy (Nuxt on Cloudflare Workers)
+
+The frontend forwards `/api/**` and `/rails/active_storage/**` to the Render
+service URL and serves everything else itself. Whatever does the proxying
+(Nuxt `routeRules` with `proxy`, or a server route calling `proxyRequest`),
+it must:
+
+- **Send the Render host, not the browser's.** Render routes requests by
+  `Host`, so the upstream request must go to `blog-api.onrender.com` with that
+  `Host` header.
+- **Pass `Origin` and `Cookie` through unchanged.** Login, signup, refresh and
+  logout return 403 without an allowed `Origin`, which must match
+  `APP_ORIGIN` exactly (scheme, host and port). Refresh and logout need the
+  `refresh_token` cookie.
+- **Pass `Set-Cookie` back unchanged.** Don't add a `Domain` or rewrite the
+  `Path`. The cookie (`Path=/api/v1/auth`, `Secure`, `HttpOnly`,
+  `SameSite=Strict`) then belongs to the frontend's origin.
+- **Pass `Authorization`, the method and the body through**, including
+  multipart bodies up to 5 MB for uploads.
+- **Never cache `/api/**`.** Responses can depend on the access token, and
+  session responses are `Cache-Control: no-store`. `/rails/active_storage/**`
+  responses are `public, immutable` and safe to cache.
+
+Rails runs with `config.assume_ssl = true` (TLS ends at Cloudflare, and Render
+forwards plain HTTP), which it needs in order to set the `Secure` cookie.
+
+The Render URL is public, so anyone can also call the API there directly.
+That is equivalent to calling it through the Worker: without CORS, other
+sites' scripts can't read the responses, and the cookie endpoints check
+`Origin`.
 
 ## Manual API testing
 
