@@ -331,6 +331,9 @@ with **O** require an allowed `Origin` header. Errors always look like
 | POST           | `/articles/:article_id/comments`      | yes  | `comment[body, status, commenter]`; `commenter` is optional and defaults to your username |
 | DELETE         | `/articles/:article_id/comments/:id`  | yes  | Article's author only                                        |
 
+Every article `:id` / `:article_id` above accepts the plain id (`5`) or the
+id followed by a slug (`5-hoc-rails-co-ban`); see [article slugs](#article-slugs-and-urls).
+
 ### Users and profiles
 
 - **Usernames** are required at signup: 3–30 characters, letters, digits and
@@ -374,6 +377,38 @@ frontend is responsible for safe rendering.**
 - To display `body`, render the Markdown in the browser and sanitize the
   resulting HTML before inserting it into the page (for example with a
   Markdown renderer plus DOMPurify). The API does not do this for you.
+
+### Article slugs and URLs
+
+- Every article has a **`slug`** made from its title: accents removed
+  (Vietnamese included, `đ` → `d`), lowercase `[a-z0-9]` words joined by `-`,
+  at most 80 characters (cut between words), and `bai-viet` when the title
+  has nothing usable (only emoji, say). `"Học Rails cơ bản"` →
+  `hoc-rails-co-ban`.
+- The server sets it on create and **whenever the title changes**. Clients
+  can't set it: `article[slug]` is ignored.
+- **`path_param`** is `"<id>-<slug>"` (`"5-hoc-rails-co-ban"`), meant for the
+  frontend's page URLs (`/articles/5-hoc-rails-co-ban`).
+- Every article `:id` / `:article_id` accepts `5` or `5-<anything>`. **Only the
+  leading id is used**:
+  - A stale or wrong slug still finds the article, and the response carries
+    the current `slug` and `path_param`. Old links keep working after a
+    rename, because the id never changes.
+  - The API never redirects. A frontend that wants one canonical URL compares
+    `path_param` with its own URL and redirects itself.
+  - The id is 1–19 digits without a leading zero, followed by `-` or the end.
+    `abc`, `0-x`, `05` and `5abc` are a 404 `{"errors":{"article":["not found"]}}`.
+  - Visibility is unchanged: someone else's private article is a 404 by id
+    and by id-slug alike.
+- Slugs are **not unique**. Two articles may share one; the id tells them
+  apart. API calls can simply use the plain id.
+
+```powershell
+curl.exe -s http://localhost:3000/api/v1/articles/5-hoc-rails-co-ban
+# {"id":5,"title":"Học Rails cơ bản","slug":"hoc-rails-co-ban","path_param":"5-hoc-rails-co-ban",...}
+curl.exe -s http://localhost:3000/api/v1/articles/5-an-old-title   # same article, same current slug
+curl.exe -s http://localhost:3000/api/v1/articles/5abc             # 404
+```
 
 ### Searching articles
 
@@ -495,7 +530,9 @@ curl.exe -s -o NUL -w "%{http_code}`n" -X POST "$API/articles/8/like"
   "articles": [ ... ], "meta": { "page": 1, "per_page": 10, "total_count": 1, "total_pages": 1 } }
 
 // An article (GET /articles/:id, create, update): "body" is the raw Markdown
-{ "id": 8, "title": "...", "body": "# Hello\n\nSome **Markdown**...", "status": "public", "user_id": 1,
+// "slug" follows the title; "path_param" is "<id>-<slug>", for page URLs.
+{ "id": 8, "title": "...", "slug": "hello", "path_param": "8-hello",
+  "body": "# Hello\n\nSome **Markdown**...", "status": "public", "user_id": 1,
   "author": { "id": 1, "username": "alice", "avatar": { "thumb": "...", "tiny": "..." } },
   "cover_image": { "card": "/rails/active_storage/...", "detail": "/rails/active_storage/..." },
   "likes_count": 3, "comments_count": 1, "liked_by_me": false,
@@ -505,7 +542,8 @@ curl.exe -s -o NUL -w "%{http_code}`n" -X POST "$API/articles/8/like"
 { "articles": [ ... ], "meta": { "page": 1, "per_page": 10, "total_count": 1, "total_pages": 1, "query": "hoc rails" } }
 
 // An article in a list (GET /articles, GET /users/:username): "excerpt" instead of "body"
-{ "id": 8, "title": "...", "excerpt": "Hello Some Markdown...", "status": "public", "user_id": 1,
+{ "id": 8, "title": "...", "slug": "hello", "path_param": "8-hello",
+  "excerpt": "Hello Some Markdown...", "status": "public", "user_id": 1,
   "author": { ... }, "cover_image": { ... }, "likes_count": 3, "comments_count": 1, "liked_by_me": true,
   "created_at": "...", "updated_at": "..." }
 
@@ -709,6 +747,18 @@ a Render Blueprint for the Rails service. It builds the `Dockerfile`, checks
 `GET /up` and runs `db:prepare` on every boot (`bin/docker-entrypoint`): on
 an empty database it loads `db/schema.rb`, otherwise it runs pending
 migrations. Production never seeds (`seeds: false` in `config/database.yml`).
+
+**Migrations run while the previous version is still serving.** A push to
+`master` deploys. Render starts the new container, which migrates before Puma
+boots, and keeps sending traffic to the old container until the new one
+answers `/up`. So every migration must also work with the code that is live
+at that moment:
+- Add a column as nullable and backfill it in one deploy. Add `NOT NULL` in a
+  later deploy, once the live code always writes the column. That is how
+  `articles.slug` was added.
+- If a migration fails, the new container never boots and the old version
+  keeps running. Every migration runs in its own transaction, so the next
+  deploy picks up where it stopped.
 
 ### 1. Neon (PostgreSQL)
 
