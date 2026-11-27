@@ -4,7 +4,7 @@ module Api
       include Paginatable
 
       before_action :authenticate_user!, only: %i[create update destroy]
-      before_action :set_article, only: %i[show update destroy]
+      before_action :set_article, only: %i[update destroy]
       before_action :authorize_author!, only: %i[update destroy]
 
       # GET /api/v1/articles?page=1&per_page=10
@@ -28,8 +28,11 @@ module Api
       end
 
       # GET /api/v1/articles/:id
+      # The article, its author, avatar and cover in one query; liked_by_me in
+      # a second (none for guests). Same visibility rule as set_article.
       def show
-        render json: ArticleSerializer.call(@article, liked_by_me: Like.liked?(current_user, @article))
+        article = Article.visible_to(current_user).with_serialized_associations_joined.find(params[:id])
+        render json: ArticleSerializer.call(article, liked_by_me: Like.liked?(current_user, article))
       end
 
       # POST /api/v1/articles

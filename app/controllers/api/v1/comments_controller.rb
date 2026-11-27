@@ -8,7 +8,9 @@ module Api
       # The article's author sees every comment; everyone else sees public ones.
       def index
         comments = @article.authored_by?(current_user) ? @article.comments : @article.comments.publicly_visible
-        comments = comments.includes(user: { avatar_attachment: :blob })
+        # strict_loading: a lazy load here would be one query per comment (see
+        # Article.with_serialized_associations).
+        comments = comments.preload(user: { avatar_attachment: :blob }).strict_loading
         render json: { comments: comments.order(:created_at, :id).map { |comment| CommentSerializer.call(comment) } }
       end
 

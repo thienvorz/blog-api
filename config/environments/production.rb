@@ -81,6 +81,11 @@ Rails.application.configure do
   # Only use :id for inspections in production.
   config.active_record.attributes_for_inspect = [ :id ]
 
+  # List queries use strict_loading (Article.with_serialized_associations), so
+  # a missing preload raises in development and tests. In production, log it
+  # and load lazily instead of failing the request.
+  config.active_record.action_on_strict_loading_violation = :log
+
   # Enable DNS rebinding protection and other `Host` header attacks.
   # config.hosts = [
   #   "example.com",     # Allow requests from example.com

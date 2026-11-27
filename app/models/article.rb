@@ -58,10 +58,27 @@ class Article < ApplicationRecord
     raw.squish.first(SEARCH_QUERY_MAX_LENGTH).rstrip.presence
   end
 
-  # Everything ArticleSerializer touches, to avoid N+1 queries in lists.
-  scope :with_serialized_associations, -> {
-    with_attached_cover_image.includes(user: { avatar_attachment: :blob })
-  }
+  # Every association ArticleSerializer reads. Image URLs need only the
+  # attachment and its blob: not with_attached_*'s variant_records and
+  # preview_image, which cost two more queries and are never used here.
+  SERIALIZED_ASSOCIATIONS = { user: { avatar_attachment: :blob }, cover_image_attachment: :blob }.freeze
+
+  # For lists. preload runs one `WHERE id IN (...)` query per association,
+  # so a page costs the same number of queries for 2 articles or 100.
+  #
+  # strict_loading (which cascades to the preloaded records) turns a lazy load
+  # of an ordinary association, e.g. article.user or user.comments, into a
+  # StrictLoadingViolationError in development and tests (production only
+  # logs it) instead of quietly becoming one query per article. It does NOT
+  # cover Active Storage: has_one_attached declares its associations with
+  # strict_loading: false, which overrides the record's setting. A missing
+  # image preload is caught by test/integration/list_query_counts_test.rb.
+  scope :with_serialized_associations, -> { preload(SERIALIZED_ASSOCIATIONS).strict_loading }
+
+  # For a single article: the same associations in ONE query (LEFT OUTER
+  # JOINs) instead of one query each. Fine here because every association is
+  # singular (belongs_to/has_one), so the join never multiplies rows.
+  scope :with_serialized_associations_joined, -> { eager_load(SERIALIZED_ASSOCIATIONS).strict_loading }
 
   def authored_by?(user)
     user.present? && user_id == user.id
