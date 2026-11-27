@@ -521,6 +521,134 @@
       ]
     },
     {
+      "name": "Likes",
+      "description": "Uses {{articleId}}, the public article created in 'Articles', which nobody else has liked, so likes_count goes 0 → 1 → 0. Like and unlike are idempotent: sending them twice gives the same answer.",
+      "item": [
+        {
+          "name": "Like article",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('liked, count 1', () => pm.expect(pm.response.json()).to.eql({ liked: true, likes_count: 1 }));"
+            ] } }
+          ],
+          "request": { "method": "POST", "url": "{{baseUrl}}/articles/{{articleId}}/like" }
+        },
+        {
+          "name": "Like again - idempotent",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('still liked, count still 1', () => pm.expect(pm.response.json()).to.eql({ liked: true, likes_count: 1 }));"
+            ] } }
+          ],
+          "request": { "method": "POST", "url": "{{baseUrl}}/articles/{{articleId}}/like" }
+        },
+        {
+          "name": "Show article - counts and liked_by_me",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('likes_count 1, liked_by_me true', () => {",
+              "  pm.expect(body.likes_count).to.eql(1);",
+              "  pm.expect(body.liked_by_me).to.eql(true);",
+              "});",
+              "// Public comments only; the one from 'Comments' was deleted again",
+              "pm.test('comments_count is a number', () => pm.expect(body.comments_count).to.be.a('number'));"
+            ] } }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/articles/{{articleId}}" }
+        },
+        {
+          "name": "Show article as a guest - liked_by_me false",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('liked_by_me is false for guests', () => pm.expect(body.liked_by_me).to.eql(false));",
+              "pm.test('likes_count is the same for everyone', () => pm.expect(body.likes_count).to.eql(1));"
+            ] } }
+          ],
+          "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/articles/{{articleId}}" }
+        },
+        {
+          "name": "Which articles have I liked",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "// Duplicates are collapsed; unknown (and invisible) ids are silently left out",
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const id = Number(pm.collectionVariables.get('articleId'));",
+              "pm.test('only the liked article', () => pm.expect(pm.response.json()).to.eql({ liked_article_ids: [ id ] }));"
+            ] } }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/me/likes?article_ids={{articleId}},{{articleId}},999999999" }
+        },
+        {
+          "name": "Which articles have I liked - more than 100 ids (400)",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+              "pm.variables.set('manyArticleIds', Array.from({ length: 101 }, (_, i) => i + 1).join(','));"
+            ] } },
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+              "pm.test('article_ids error', () => pm.expect(pm.response.json().errors.article_ids).to.include('must contain at most 100 ids'));"
+            ] } }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/me/likes?article_ids={{manyArticleIds}}" }
+        },
+        {
+          "name": "Which articles have I liked - not ids (400)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+              "pm.test('article_ids error', () => pm.expect(pm.response.json().errors.article_ids).to.include('must be a comma-separated list of article ids'));"
+            ] } }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/me/likes?article_ids=1,abc" }
+        },
+        {
+          "name": "Unlike article",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('not liked, count 0', () => pm.expect(pm.response.json()).to.eql({ liked: false, likes_count: 0 }));"
+            ] } }
+          ],
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/articles/{{articleId}}/like" }
+        },
+        {
+          "name": "Unlike again - idempotent",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('still not liked, count still 0', () => pm.expect(pm.response.json()).to.eql({ liked: false, likes_count: 0 }));"
+            ] } }
+          ],
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/articles/{{articleId}}/like" }
+        },
+        {
+          "name": "Like without token (401)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('401 Unauthorized', () => pm.response.to.have.status(401));"
+            ] } }
+          ],
+          "request": { "auth": { "type": "noauth" }, "method": "POST", "url": "{{baseUrl}}/articles/{{articleId}}/like" }
+        },
+        {
+          "name": "Like an article you can't see (404)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "// Unknown ids and other users' private articles both give 404",
+              "pm.test('404 Not Found', () => pm.response.to.have.status(404));"
+            ] } }
+          ],
+          "request": { "method": "POST", "url": "{{baseUrl}}/articles/999999999/like" }
+        }
+      ]
+    },
+    {
       "name": "Public profile",
       "item": [
         {
