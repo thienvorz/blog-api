@@ -20,6 +20,7 @@
     { "key": "otherToken", "value": "" },
     { "key": "oldToken", "value": "" },
     { "key": "articleId", "value": "" },
+    { "key": "articlePathParam", "value": "" },
     { "key": "coverArticleId", "value": "" },
     { "key": "commentId", "value": "" },
     { "key": "avatarThumb", "value": "" },
@@ -370,7 +371,12 @@
               "  pm.expect(body.author.username).to.eql(pm.collectionVariables.get('username'));",
               "  pm.expect(body.cover_image).to.eql(null);",
               "});",
-              "pm.collectionVariables.set('articleId', body.id);"
+              "pm.test('slug from the title, path_param = id-slug', () => {",
+              "  pm.expect(body.slug).to.eql('hello-from-postman');",
+              "  pm.expect(body.path_param).to.eql(`${body.id}-hello-from-postman`);",
+              "});",
+              "pm.collectionVariables.set('articleId', body.id);",
+              "pm.collectionVariables.set('articlePathParam', body.path_param);"
             ] } }
           ],
           "request": {
@@ -456,16 +462,45 @@
               "pm.test('200 OK', () => pm.response.to.have.status(200));",
               "pm.test('body is the raw Markdown, not rendered HTML', () => {",
               "  pm.expect(pm.response.json().body).to.eql('**Hello** from Postman, with [a link](https://example.com).');",
-              "});"
+              "});",
+              "pm.test('same path_param', () => pm.expect(pm.response.json().path_param).to.eql(pm.collectionVariables.get('articlePathParam')));"
+            ] } }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/articles/{{articlePathParam}}" }
+        },
+        {
+          "name": "Show article by id only",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "// The frontend in production still links /articles/5; it must keep working",
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('current path_param', () => pm.expect(pm.response.json().path_param).to.eql(pm.collectionVariables.get('articlePathParam')));"
             ] } }
           ],
           "request": { "method": "GET", "url": "{{baseUrl}}/articles/{{articleId}}" }
         },
         {
+          "name": "Show article with an old slug",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "// Only the leading id counts; the API never redirects, the frontend compares path_param",
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('current path_param', () => pm.expect(pm.response.json().path_param).to.eql(pm.collectionVariables.get('articlePathParam')));"
+            ] } }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/articles/{{articleId}}-slug-cu" }
+        },
+        {
           "name": "Update article",
           "event": [
             { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test('200 OK', () => pm.response.to.have.status(200));"
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('the slug follows the new title', () => {",
+              "  pm.expect(body.slug).to.eql('updated-title');",
+              "  pm.expect(body.path_param).to.eql(`${body.id}-updated-title`);",
+              "});",
+              "pm.collectionVariables.set('articlePathParam', body.path_param);"
             ] } }
           ],
           "request": {
@@ -848,6 +883,27 @@
             "body": { "mode": "raw", "raw": "{\n  \"article\": { \"title\": \"Hijack\" }\n}" },
             "url": "{{baseUrl}}/articles/1"
           }
+        },
+        {
+          "name": "Show article with a malformed id (404)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "// The id must lead: abc, 0-x, 05 and 5abc are 404 (5abc used to be read as 5)",
+              "pm.test('404 Not Found', () => pm.response.to.have.status(404));",
+              "pm.test('article error', () => pm.expect(pm.response.json()).to.eql({ errors: { article: [ 'not found' ] } }));"
+            ] } }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/articles/abc" }
+        },
+        {
+          "name": "Show article with digits glued to letters (404)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('404 Not Found', () => pm.response.to.have.status(404));",
+              "pm.test('article error', () => pm.expect(pm.response.json().errors.article).to.include('not found'));"
+            ] } }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/articles/{{articleId}}abc" }
         },
         {
           "name": "Create article with invalid data (422)",
