@@ -2,11 +2,14 @@
 # frontend URL that links in emails point to, the sender, and the delivery
 # method. Production refuses to boot when #problems is not empty.
 module MailSettings
+  # ENV variables a delivery method needs besides MAIL_DELIVERY_METHOD.
+  PROVIDER_ENV = { "brevo" => %w[BREVO_API_KEY] }.freeze
+
   module_function
 
   # Error messages for the given settings; empty when they are usable.
   # +delivery_methods+ are the registered ones (ActionMailer::Base.delivery_methods.keys).
-  def problems(app_url:, from:, delivery_method:, delivery_methods:)
+  def problems(app_url:, from:, delivery_method:, delivery_methods:, env: ENV)
     errors = []
 
     if app_url.blank?
@@ -22,6 +25,10 @@ module MailSettings
     elsif !delivery_methods.map(&:to_s).include?(delivery_method.to_s)
       errors << "MAIL_DELIVERY_METHOD #{delivery_method} is not a registered delivery method " \
                 "(is the provider's gem in the Gemfile?); registered: #{delivery_methods.join(", ")}"
+    else
+      PROVIDER_ENV.fetch(delivery_method.to_s, []).select { |name| env[name].blank? }.each do |name|
+        errors << "#{name} is not set (needed by MAIL_DELIVERY_METHOD #{delivery_method})"
+      end
     end
 
     errors

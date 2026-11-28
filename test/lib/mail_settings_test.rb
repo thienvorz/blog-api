@@ -33,6 +33,14 @@ class MailSettingsTest < ActiveSupport::TestCase
     assert_match "registered: smtp, sendmail, file, test, resend", errors.first
   end
 
+  test "brevo needs BREVO_API_KEY" do
+    settings = { delivery_method: "brevo", delivery_methods: %i[smtp brevo] }
+
+    assert_equal [ "BREVO_API_KEY is not set (needed by MAIL_DELIVERY_METHOD brevo)" ], problems(**settings, env: {})
+    assert_equal [ "BREVO_API_KEY is not set (needed by MAIL_DELIVERY_METHOD brevo)" ], problems(**settings, env: { "BREVO_API_KEY" => " " })
+    assert_empty problems(**settings, env: { "BREVO_API_KEY" => "xkeysib-..." })
+  end
+
   test "APP_URL must be an absolute http(s) origin" do
     %w[https://blog.example.com https://blog.example.com/ http://localhost:5173].each do |url|
       assert MailSettings.valid_app_url?(url), url

@@ -32,12 +32,12 @@ Rails.application.configure do
   config.active_storage.service = :local
 
   # Open sent emails in the browser instead of delivering them (letter_opener;
-  # copies are kept in tmp/letter_opener).
-  config.action_mailer.delivery_method = :letter_opener
+  # copies are kept in tmp/letter_opener). To send real emails locally, set
+  # MAIL_DELIVERY_METHOD (e.g. brevo, with BREVO_API_KEY and a MAIL_FROM the
+  # provider accepts); delivery errors are raised then.
+  config.action_mailer.delivery_method = ENV.fetch("MAIL_DELIVERY_METHOD", "letter_opener").to_sym
   config.action_mailer.perform_deliveries = true
-
-  # Don't care if the mailer can't send.
-  config.action_mailer.raise_delivery_errors = false
+  config.action_mailer.raise_delivery_errors = ENV["MAIL_DELIVERY_METHOD"].present?
 
   # Make template changes take effect immediately.
   config.action_mailer.perform_caching = false

@@ -411,20 +411,32 @@ URL without a path, or no gem has registered `MAIL_DELIVERY_METHOD`
 - **Test:** the `:test` delivery method; jobs are only enqueued
   (`assert_enqueued_email_with`).
 - **Production:** Render's free plan **blocks outgoing SMTP ports**, so email
-  goes through a provider's **HTTP API**. To set one up:
-  1. Add the provider's gem, which registers its delivery method, and read its
-     API key from ENV, e.g.
-     - Resend: `gem "resend"`, an initializer with
-       `Resend.api_key = ENV.fetch("RESEND_API_KEY")`, and `MAIL_DELIVERY_METHOD=resend`;
-     - Postmark: `gem "postmark-rails"`,
-       `config.action_mailer.postmark_settings = { api_token: ENV.fetch("POSTMARK_API_TOKEN") }`
-       in `production.rb`, and `MAIL_DELIVERY_METHOD=postmark`.
+  goes through a provider's **HTTP API**: **Brevo**, via
+  `lib/brevo_delivery.rb`, a small delivery method that POSTs each email to
+  `https://api.brevo.com/v3/smtp/email` (Brevo has no maintained Action Mailer
+  gem). `config/initializers/brevo.rb` registers it as `:brevo`. A rejected
+  email (non-2xx) raises `BrevoDelivery::Error` with Brevo's message, so it
+  shows up in the log. To set it up:
+  1. In Brevo, create an **API key** (Settings → SMTP & API → API Keys; the
+     API key, not the SMTP key).
+  2. Add the sender in Brevo (Senders, Domains & Dedicated IPs). Best:
+     **authenticate a domain you own** (the DKIM/DMARC DNS records Brevo
+     shows) and send from an address on it. Without your own domain, Brevo
+     can verify a single sender address, but mail "from" a free address
+     (Gmail, Yahoo...) sent through Brevo often fails DMARC and lands in spam
+     or is rejected.
+  3. On Render set `MAIL_DELIVERY_METHOD=brevo`, `BREVO_API_KEY`, `MAIL_FROM`
+     (that sender, e.g. `Blog <no-reply@yourdomain.com>`) and `APP_URL`
+     **before** deploying: production refuses to boot without them.
 
-     Check the gem's README for the current setup.
-  2. Verify the sending domain with the provider (SPF/DKIM), and use an
-     address of it as `MAIL_FROM`.
-  3. Set `APP_URL`, `MAIL_FROM`, `MAIL_DELIVERY_METHOD` and the API key on
-     Render **before** deploying, or the new version doesn't boot.
+  Another provider: a gem (or a class like `BrevoDelivery`) that registers its
+  delivery method, its ENV variables in `MailSettings::PROVIDER_ENV`, and its
+  name as `MAIL_DELIVERY_METHOD`.
+- **Real emails from development:** start Rails with
+  `$env:MAIL_DELIVERY_METHOD="brevo"; $env:BREVO_API_KEY="..."; $env:MAIL_FROM="Blog <you@yourdomain.com>"`
+  set in that PowerShell window (never in a committed file), then sign up with
+  your own address. Delivery errors are raised in that mode (check the Rails
+  log), and the links still point to `APP_URL` (`http://localhost:5173`).
 
 **Jobs run in-process (`:async`).** Production uses Active Job's `:async`
 adapter: jobs run in a thread pool inside the Puma process, after the
@@ -1098,8 +1110,8 @@ a little longer.
    | `R2_SECRET_ACCESS_KEY` | The R2 token's secret                                        |
    | `APP_URL`              | The frontend's URL for links in emails, e.g. `https://blog.example.com` |
    | `MAIL_FROM`            | The sender, e.g. `Blog <no-reply@blog.example.com>` (a domain verified with the provider) |
-   | `MAIL_DELIVERY_METHOD` | The email provider's delivery method, e.g. `resend` ([email delivery](#email-delivery)) |
-   | provider's API key     | As the provider's gem expects it, e.g. `RESEND_API_KEY`      |
+   | `MAIL_DELIVERY_METHOD` | `brevo` ([email delivery](#email-delivery))                  |
+   | `BREVO_API_KEY`        | The Brevo API key (Settings → SMTP & API → API Keys)         |
 
    The app **refuses to boot** if `RAILS_MASTER_KEY`, `APP_ORIGIN`, any
    `R2_*` value or the email settings are missing, so a misconfigured deploy
