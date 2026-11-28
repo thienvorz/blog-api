@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Blog API v1",
-    "description": "Rails blog JSON API. Run the folders top to bottom (or the whole collection with the Runner).\n\n'Sign up' creates a fresh user ({{email}} / {{username}}) and stores the JWT access token in {{token}}, which every request sends as 'Authorization: Bearer {{token}}'. Access tokens expire after 15 minutes: run 'Refresh access token' to get a new one. Later requests store ids and image URLs in collection variables for the requests after them.\n\nREFRESH TOKEN COOKIE: signup and login also set an httpOnly 'refresh_token' cookie with Path=/api/v1/auth. Postman's cookie jar keeps it (Cookies link under the Send button) and sends it only to /api/v1/auth/*, like a browser. Signup, login, refresh and logout require an allowed Origin header, so those requests send 'Origin: {{appOrigin}}' (the Vue dev server's origin, which Rails allows in development). Use the Postman desktop app: the browser version cannot set Origin.\n\nUPLOADS use Body > form-data with a field of type File (e.g. user[avatar], article[cover_image]). The file paths are relative to Postman's working directory: set Settings > General > Working directory to the Rails app folder (D:\\ROR\\blog) so test/fixtures/files/... resolves, or click 'Select Files' on the field and pick any JPEG/PNG/WebP yourself. Never set a Content-Type header on form-data requests: Postman adds it with the multipart boundary.\n\nImage URLs in responses are relative (/rails/active_storage/...); the 'Fetch ...' requests prefix them with {{origin}}.",
+    "description": "Rails blog JSON API. Run the folders top to bottom (or the whole collection with the Runner).\n\n'Sign up' creates a fresh user ({{email}} / {{username}}) and stores the JWT access token in {{token}}, which every request sends as 'Authorization: Bearer {{token}}'. Access tokens expire after 15 minutes: run 'Refresh access token' to get a new one. Later requests store ids and image URLs in collection variables for the requests after them.\n\nEMAIL VERIFICATION: the new user is unverified and can't create articles or comments (403). After 'Sign up', open the verification email (letter_opener opens it in the browser in development; copies are in tmp/letter_opener), copy the token from its /verify-email?token=... link into the collection variable {{verificationToken}} and run 'Verify email'. The password reset requests at the end of 'Password' need {{resetToken}} from the reset email the same way. These two manual steps are why a Runner pass stops there.\n\nREFRESH TOKEN COOKIE: signup and login also set an httpOnly 'refresh_token' cookie with Path=/api/v1/auth. Postman's cookie jar keeps it (Cookies link under the Send button) and sends it only to /api/v1/auth/*, like a browser. Signup, login, refresh and logout require an allowed Origin header, so those requests send 'Origin: {{appOrigin}}' (the Vue dev server's origin, which Rails allows in development). Use the Postman desktop app: the browser version cannot set Origin.\n\nUPLOADS use Body > form-data with a field of type File (e.g. user[avatar], article[cover_image]). The file paths are relative to Postman's working directory: set Settings > General > Working directory to the Rails app folder (D:\\ROR\\blog) so test/fixtures/files/... resolves, or click 'Select Files' on the field and pick any JPEG/PNG/WebP yourself. Never set a Content-Type header on form-data requests: Postman adds it with the multipart boundary.\n\nImage URLs in responses are relative (/rails/active_storage/...); the 'Fetch ...' requests prefix them with {{origin}}.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -16,6 +16,10 @@
     { "key": "username", "value": "" },
     { "key": "password", "value": "password123" },
     { "key": "newPassword", "value": "newpassword123" },
+    { "key": "resetPassword", "value": "resetpassword123" },
+    { "key": "verificationToken", "value": "" },
+    { "key": "resetToken", "value": "" },
+    { "key": "forgotMessage", "value": "" },
     { "key": "token", "value": "" },
     { "key": "otherToken", "value": "" },
     { "key": "oldToken", "value": "" },
@@ -64,7 +68,10 @@
                 "  pm.expect(body.user.username).to.eql(pm.collectionVariables.get('username'));",
                 "  pm.expect(body.user.avatar).to.eql(null);",
                 "});",
-                "pm.collectionVariables.set('token', body.access_token);"
+                "pm.test('the email is not verified yet', () => pm.expect(body.user.email_verified_at).to.eql(null));",
+                "pm.collectionVariables.set('token', body.access_token);",
+                "// The next requests need the token from the verification email: see 'Verify email'.",
+                "pm.collectionVariables.set('verificationToken', '');"
               ] }
             }
           ],
@@ -75,6 +82,80 @@
             "body": { "mode": "raw", "raw": "{\n  \"user\": {\n    \"username\": \"{{username}}\",\n    \"email\": \"{{email}}\",\n    \"password\": \"{{password}}\",\n    \"password_confirmation\": \"{{password}}\"\n  }\n}" },
             "url": "{{baseUrl}}/signup"
           }
+        },
+        {
+          "name": "Create article before verifying the email (403)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('403 Forbidden', () => pm.response.to.have.status(403));",
+              "pm.test('email_verification error', () => pm.expect(pm.response.json().errors.email_verification).to.be.an('array').that.is.not.empty);"
+            ] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"article\": {\n    \"title\": \"Not yet\",\n    \"body\": \"Written before verifying the email.\",\n    \"status\": \"public\"\n  }\n}" },
+            "url": "{{baseUrl}}/articles"
+          }
+        },
+        {
+          "name": "Resend verification email",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('202 Accepted', () => pm.response.to.have.status(202));",
+              "pm.test('returns a message', () => pm.expect(pm.response.json().message).to.be.a('string'));"
+            ] } }
+          ],
+          "request": { "method": "POST", "url": "{{baseUrl}}/me/email_verification" }
+        },
+        {
+          "name": "Verify email - invalid token (422)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('422 Unprocessable', () => pm.response.to.have.status(422));",
+              "pm.test('token error', () => pm.expect(pm.response.json().errors.token).to.include('is invalid or has expired'));"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"token\": \"not-a-real-token\"\n}" },
+            "url": "{{baseUrl}}/email/verify"
+          }
+        },
+        {
+          "name": "Verify email (paste the token from the email first)",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+              "// Manual step: open the verification email (letter_opener in development,",
+              "// copies in tmp/letter_opener), copy the token from its /verify-email?token=... link",
+              "// (URL-decoded) into the collection variable verificationToken, then send this.",
+              "if (!pm.collectionVariables.get('verificationToken')) {",
+              "  console.warn('verificationToken is empty: paste the token from the verification email');",
+              "}"
+            ] } },
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('204 No Content', () => pm.response.to.have.status(204));"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"token\": \"{{verificationToken}}\"\n}" },
+            "url": "{{baseUrl}}/email/verify"
+          }
+        },
+        {
+          "name": "Profile shows the email as verified",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.test('email_verified_at is set', () => pm.expect(pm.response.json().email_verified_at).to.be.a('string'));"
+            ] } }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/me" }
         },
         {
           "name": "Sign up - username taken, any case (422)",
@@ -973,6 +1054,112 @@
         },
         {
           "name": "Log in with the new password",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('token', pm.response.json().access_token);"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Origin", "value": "{{appOrigin}}" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}" },
+            "url": "{{baseUrl}}/login"
+          }
+        },
+        {
+          "name": "Forgot password",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('202 Accepted', () => pm.response.to.have.status(202));",
+              "pm.collectionVariables.set('forgotMessage', pm.response.json().message);",
+              "pm.collectionVariables.set('resetToken', '');"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{email}}\"\n}" },
+            "url": "{{baseUrl}}/password/forgot"
+          }
+        },
+        {
+          "name": "Forgot password - unknown email, same answer (202)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('202 Accepted', () => pm.response.to.have.status(202));",
+              "pm.test('same message as for an existing account', () => pm.expect(pm.response.json().message).to.eql(pm.collectionVariables.get('forgotMessage')));"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"nobody-{{username}}@example.com\"\n}" },
+            "url": "{{baseUrl}}/password/forgot"
+          }
+        },
+        {
+          "name": "Reset password - invalid token (422)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('422 Unprocessable', () => pm.response.to.have.status(422));",
+              "pm.test('token error', () => pm.expect(pm.response.json().errors.token).to.include('is invalid or has expired'));"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"token\": \"not-a-real-token\",\n  \"password\": \"{{resetPassword}}\",\n  \"password_confirmation\": \"{{resetPassword}}\"\n}" },
+            "url": "{{baseUrl}}/password/reset"
+          }
+        },
+        {
+          "name": "Reset password (paste the token from the email first)",
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+              "// Manual step: open the reset email sent by 'Forgot password' (letter_opener in",
+              "// development, copies in tmp/letter_opener), copy the token from its",
+              "// /reset-password?token=... link (URL-decoded) into the collection variable",
+              "// resetToken, then send this. The token is valid for 15 minutes and works once.",
+              "if (!pm.collectionVariables.get('resetToken')) {",
+              "  console.warn('resetToken is empty: paste the token from the reset email');",
+              "}"
+            ] } },
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('204 No Content', () => pm.response.to.have.status(204));",
+              "if (pm.response.code === 204) {",
+              "  pm.collectionVariables.set('password', pm.collectionVariables.get('resetPassword'));",
+              "  pm.collectionVariables.set('oldToken', pm.collectionVariables.get('token'));",
+              "}"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"token\": \"{{resetToken}}\",\n  \"password\": \"{{resetPassword}}\",\n  \"password_confirmation\": \"{{resetPassword}}\"\n}" },
+            "url": "{{baseUrl}}/password/reset"
+          }
+        },
+        {
+          "name": "Reset signed out every session (401)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('401 Unauthorized', () => pm.response.to.have.status(401));"
+            ] } }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{oldToken}}", "type": "string" }] },
+            "method": "GET",
+            "url": "{{baseUrl}}/me"
+          }
+        },
+        {
+          "name": "Log in with the reset password",
           "event": [
             { "listen": "test", "script": { "type": "text/javascript", "exec": [
               "pm.test('200 OK', () => pm.response.to.have.status(200));",

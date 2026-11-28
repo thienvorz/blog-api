@@ -55,3 +55,19 @@ services:
         sync: false
       - key: R2_SECRET_ACCESS_KEY
         sync: false
+
+      # Email (README "Email delivery"). The app refuses to boot without the
+      # first three. Render's free plan blocks SMTP, so the provider must
+      # have an HTTP API and a gem that registers its delivery method.
+      # The frontend's URL for links in emails, e.g. https://blog.example.com
+      - key: APP_URL
+        sync: false
+      # e.g. Blog <no-reply@blog.example.com>, on a domain verified with the provider
+      - key: MAIL_FROM
+        sync: false
+      # The provider's Action Mailer delivery method, e.g. resend or postmark
+      - key: MAIL_DELIVERY_METHOD
+        sync: false
+      # Add the provider's API key here once it is chosen, e.g.:
+      # - key: RESEND_API_KEY
+      #   sync: false

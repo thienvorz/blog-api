@@ -1,8 +1,9 @@
 # Blog API
 
 API-only Rails 8.1 app (Ruby 4.0) serving a JSON blog API under `/api/v1`:
-users, JWT access tokens with rotating refresh tokens, articles written in
-Markdown, likes, private bookmarks ("saved articles"), and nested comments.
+users, JWT access tokens with rotating refresh tokens, email verification and
+password reset by email, articles written in Markdown, likes, private
+bookmarks ("saved articles"), and nested comments.
 
 The database is **PostgreSQL 17, running in Docker** (see `docker-compose.yml`).
 Only the database runs in a container; Rails runs directly on your machine.
@@ -300,6 +301,146 @@ Settings live in `config/initializers/auth.rb` (`config.x.auth`).
 - The Worker must pass the `Cookie` and `Origin` request headers and the
   `Set-Cookie` response header through unchanged.
 
+## Email verification and password reset
+
+Both work with a link that Rails emails to the user. Links point to the
+**frontend** (`APP_URL`), never to this API; the frontend page reads the
+`token` query parameter and posts it to the API:
+
+| Email                | Link                                  | The page then calls          | Token valid for |
+| -------------------- | ------------------------------------- | ---------------------------- | --------------- |
+| Verify your email    | `APP_URL/verify-email?token=...`      | `POST /email/verify`         | 24 hours        |
+| Reset your password  | `APP_URL/reset-password?token=...`    | `POST /password/reset`       | 15 minutes      |
+
+Tokens are signed (Rails `generates_token_for`), so nothing is stored for
+them. Each works **once**: the verification token is tied to the email
+address and to "not verified yet", the reset token to the current password
+(its salt) and the email address. Changing either makes older tokens invalid.
+Signed is not encrypted, and the tokens appear in URLs, so a token contains
+only the user id and an HMAC of those values, never the email or the salt.
+An invalid, expired or used token is a 422 `{"errors":{"token":["is invalid or has expired"]}}`.
+
+### Email verification
+
+- **Signup** sends the verification email. The new user's `email_verified_at`
+  is `null` (see `GET /me`).
+- **Until the email is verified**, the user can log in, read, like, bookmark
+  and edit their profile, but **can't create articles or comments**
+  (replies included). Those return 403:
+  `{"errors":{"email_verification":["Verify your email address to create articles and comments"]}}`.
+  Editing or deleting content they already have keeps working.
+- **`POST /email/verify`** `{ "token": "..." }` → 204. No login needed (the
+  link may be opened in another browser); the user's sessions are not
+  touched, and the current access token can create right away.
+- **`POST /me/email_verification`** (Bearer, no body) sends the email again →
+  202 `{ "message": "..." }`; 422 `{"errors":{"email":["is already verified"]}}`
+  when there's nothing to verify.
+- **Changing the email** with `PATCH /me` makes the account unverified again
+  and sends a verification email to the new address. Older verification
+  links (to the old address) stop working.
+- Users who existed before email verification count as verified.
+
+### Password reset
+
+- **`POST /password/forgot`** `{ "email": "..." }` → always **202**
+  `{ "message": "If an account exists for that email, ..." }`. The answer is
+  the same whether or not the account exists, so it can't be used to find
+  out who has an account; the email is only sent when it does. A missing
+  `email` is a 400.
+- **`POST /password/reset`** `{ "token": "...", "password": "...", "password_confirmation": "..." }`
+  → **204**. It sets the password and **signs the user out everywhere** (every
+  access and refresh token stops working, like `PATCH /me/password`); the
+  user then logs in with the new password. It also marks the email as
+  verified, since the user just proved they can read it. 422 `token` for a
+  bad token, 422 `password` / `password_confirmation` for an invalid
+  password (the token stays usable then).
+- None of these need a login, the cookie or an `Origin` header.
+
+### Rate limits
+
+Over a limit the API answers **429**
+`{"errors":{"base":["Too many requests: try again later"]}}` with a
+`Retry-After` header (seconds; the whole window, an upper bound).
+
+| Endpoint                    | Limit                                                        |
+| --------------------------- | ------------------------------------------------------------ |
+| `POST /password/forgot`     | 3 per hour per email address (counted whether or not the account exists), 20 per 15 minutes per IP |
+| `POST /password/reset`      | 10 per 15 minutes per IP                                     |
+| `POST /me/email_verification` | 3 per hour per user, 20 per 15 minutes per IP              |
+
+- The counters live in `Rails.cache`, which in production is the file store
+  in `tmp/cache` on the container's disk. Every deploy and every spin-down of
+  the free plan resets them, and they aren't shared between instances (there
+  is one). Tests use their own memory store (`config.x.rate_limit_store`,
+  `config/initializers/rate_limits.rb`).
+- **Client IPs:** in production every request reaches Rails through the
+  Cloudflare Worker, which doesn't forward the browser's IP, so
+  `request.remote_ip` is shared by many (possibly all) users. The per-IP
+  limits are therefore only a generous backstop that applies to everyone
+  together; the per-email and per-user limits are the real protection.
+  Per-IP limits that mean something need the Worker to forward the client
+  IP in a header Rails can trust.
+
+## Email delivery
+
+Emails (`UserMailer`: verification and password reset, text + HTML) are sent
+with `deliver_later`, so the request doesn't wait for the email provider. The
+job carries only the user's id; the token is generated when the email is
+built, so it never appears in the job's logged arguments. Request params
+named `token` and `password` are filtered from the log. Action Mailer logs
+the **whole email (links included) at debug level**, which development uses;
+production logs at `info` (only "Delivered mail ..."), so don't run it at
+`RAILS_LOG_LEVEL=debug`.
+
+| Variable               | Development / test default      | Production                                    |
+| ---------------------- | ------------------------------- | --------------------------------------------- |
+| `APP_URL`              | `http://localhost:5173`         | **Required**. The frontend's URL, e.g. `https://blog.example.com` (no path) |
+| `MAIL_FROM`            | `Blog <no-reply@localhost>`     | **Required**. An address of a domain verified with the provider |
+| `MAIL_DELIVERY_METHOD` | (letter_opener / test)          | **Required**. The provider's Action Mailer delivery method |
+
+Settings: `config/initializers/mail.rb` (`config.x.mail`). Production
+**refuses to boot** when one of these is missing, `APP_URL` isn't an http(s)
+URL without a path, or no gem has registered `MAIL_DELIVERY_METHOD`
+(`lib/mail_settings.rb`).
+
+- **Development:** [letter_opener](https://github.com/ryanb/letter_opener)
+  opens every email in the browser (copies in `tmp/letter_opener`), which is
+  also where you get the links and tokens when testing by hand. Previews of
+  every email: <http://localhost:3000/rails/mailers> (`test/mailers/previews`,
+  using the first user in the database).
+- **Test:** the `:test` delivery method; jobs are only enqueued
+  (`assert_enqueued_email_with`).
+- **Production:** Render's free plan **blocks outgoing SMTP ports**, so email
+  goes through a provider's **HTTP API**. To set one up:
+  1. Add the provider's gem, which registers its delivery method, and read its
+     API key from ENV, e.g.
+     - Resend: `gem "resend"`, an initializer with
+       `Resend.api_key = ENV.fetch("RESEND_API_KEY")`, and `MAIL_DELIVERY_METHOD=resend`;
+     - Postmark: `gem "postmark-rails"`,
+       `config.action_mailer.postmark_settings = { api_token: ENV.fetch("POSTMARK_API_TOKEN") }`
+       in `production.rb`, and `MAIL_DELIVERY_METHOD=postmark`.
+
+     Check the gem's README for the current setup.
+  2. Verify the sending domain with the provider (SPF/DKIM), and use an
+     address of it as `MAIL_FROM`.
+  3. Set `APP_URL`, `MAIL_FROM`, `MAIL_DELIVERY_METHOD` and the API key on
+     Render **before** deploying, or the new version doesn't boot.
+
+**Jobs run in-process (`:async`).** Production uses Active Job's `:async`
+adapter: jobs run in a thread pool inside the Puma process, after the
+response. There is no Solid Queue on purpose: its workers poll the database
+every few seconds, which would keep Neon's compute from ever suspending. The
+trade-offs:
+- A job that hasn't run yet is **lost** when the process stops (deploy,
+  crash, the free plan's spin-down). An email is normally sent within
+  seconds, so this only hits emails requested right before a restart. Users
+  recover by asking again ("resend", "forgot password").
+- Failed jobs are not retried or kept; a delivery error is only logged.
+- Jobs share Puma's database pool.
+
+If emails become important enough to need retries, switch to a durable
+queue (Solid Queue in its own process, or a provider-side retry).
+
 ## API endpoints
 
 All under `/api/v1`. Endpoints marked **yes** need
@@ -318,10 +459,14 @@ with **O** require an allowed `Origin` header. Errors always look like
 | GET            | `/me`                                 | yes    | Your profile, including email                                |
 | PATCH/PUT      | `/me`                                 | yes    | `user[username, email, avatar, remove_avatar]`               |
 | PATCH          | `/me/password`                        | yes    | `current_password`, `password`, `password_confirmation`. Returns a new session response; all older tokens stop working |
+| POST           | `/password/forgot`                    |        | `email`. Always 202 `{ message }`; emails a reset link if the account exists ([password reset](#password-reset)) |
+| POST           | `/password/reset`                     |        | `token`, `password`, `password_confirmation`. 204; signs the user out everywhere |
+| POST           | `/email/verify`                       |        | `token` from the verification email. 204 ([email verification](#email-verification)) |
+| POST           | `/me/email_verification`              | yes    | No body. Sends the verification email again. 202 `{ message }`; 422 when already verified |
 | GET            | `/users/:username`                    |      | Public profile + public articles (paginated, with `excerpt`). No email |
 | GET            | `/articles`                           |      | `page`, `per_page` (default 10, max 100), optional `q` ([search](#searching-articles)). Items have `excerpt`, not `body` |
 | GET            | `/articles/:id`                       |      | Full raw Markdown `body`                                     |
-| POST           | `/articles`                           | yes  | `article[title, body, status, cover_image]`; `body` is Markdown, 10–50,000 characters |
+| POST           | `/articles`                           | yes  | `article[title, body, status, cover_image]`; `body` is Markdown, 10–50,000 characters. Needs a verified email (else 403 `email_verification`) |
 | PATCH/PUT      | `/articles/:id`                       | yes  | Author only. Also `article[remove_cover_image]`              |
 | DELETE         | `/articles/:id`                       | yes  | Author only                                                  |
 | POST           | `/articles/:id/like`                  | yes  | Like ([likes](#likes)). Idempotent. 200 `{ liked: true, likes_count }` |
@@ -332,7 +477,7 @@ with **O** require an allowed `Origin` header. Errors always look like
 | GET            | `/me/bookmarks`                       | yes  | Your saved articles, newest saved first. `page`, `per_page`. Items have `excerpt` and `bookmarked_at` |
 | GET            | `/me/article_states?article_ids=1,2,3` | yes | Liked **and** bookmarked among these (max 100 ids). `{ liked_article_ids, bookmarked_article_ids }` |
 | GET            | `/articles/:article_id/comments`      |      | Top-level comments with their `replies` nested ([comments](#comments-and-replies)) |
-| POST           | `/articles/:article_id/comments`      | yes  | `comment[body, status, commenter, parent_id]`; `commenter` is optional and defaults to your username; `parent_id` makes it a reply |
+| POST           | `/articles/:article_id/comments`      | yes  | `comment[body, status, commenter, parent_id]`; `commenter` is optional and defaults to your username; `parent_id` makes it a reply. Needs a verified email (else 403 `email_verification`) |
 | PATCH/PUT      | `/articles/:article_id/comments/:id`  | yes  | The comment's author only. `comment[body]`, nothing else changes. Sets `edited_at` when the text changes; 422 for a deleted comment |
 | DELETE         | `/articles/:article_id/comments/:id`  | yes  | The comment's author or the article's author. A comment with replies stays as a placeholder (`deleted: true`, `body: null`) |
 
@@ -360,6 +505,10 @@ Anything else (`7abc`, `07`, `0`, `abc`) is a 404 `{"errors":{"comment":["not fo
   signed out.
 - The email is only ever returned to its owner (signup, login, `GET /me`).
   Public profiles, article authors and comment authors never include it.
+- **`email_verified_at`** (owner only, like the email) is `null` until the
+  email is verified. Changing the email with `PATCH /me` sets it back to
+  `null` and sends a verification email to the new address; see
+  [email verification](#email-verification).
 
 ### Article bodies (Markdown)
 
@@ -642,9 +791,13 @@ curl.exe -s -X DELETE "$API/articles/8/comments/5" -H "Authorization: Bearer $TO
 { "access_token": "eyJhbGciOiJIUzI1NiJ9...", "expires_in": 900, "user": { /* as GET /me */ } }
 
 // GET /me (and the "user" of a session response)
-{ "id": 1, "username": "alice", "email": "alice@example.com",
+// "email_verified_at" is null until the email is verified.
+{ "id": 1, "username": "alice", "email": "alice@example.com", "email_verified_at": "...",
   "avatar": { "thumb": "/rails/active_storage/...", "tiny": "/rails/active_storage/..." },
   "created_at": "..." }
+
+// POST /password/forgot (202), POST /me/email_verification (202)
+{ "message": "..." }
 
 // GET /users/alice
 { "user": { "id": 1, "username": "alice", "avatar": null, "created_at": "..." },
@@ -943,10 +1096,15 @@ a little longer.
    | `R2_BUCKET`            | The bucket name                                              |
    | `R2_ACCESS_KEY_ID`     | The R2 token's access key id                                 |
    | `R2_SECRET_ACCESS_KEY` | The R2 token's secret                                        |
+   | `APP_URL`              | The frontend's URL for links in emails, e.g. `https://blog.example.com` |
+   | `MAIL_FROM`            | The sender, e.g. `Blog <no-reply@blog.example.com>` (a domain verified with the provider) |
+   | `MAIL_DELIVERY_METHOD` | The email provider's delivery method, e.g. `resend` ([email delivery](#email-delivery)) |
+   | provider's API key     | As the provider's gem expects it, e.g. `RESEND_API_KEY`      |
 
-   The app **refuses to boot** if `RAILS_MASTER_KEY`, `APP_ORIGIN` or any
-   `R2_*` value is missing, so a misconfigured deploy fails its health check
-   instead of going live. Check the deploy log for the error message.
+   The app **refuses to boot** if `RAILS_MASTER_KEY`, `APP_ORIGIN`, any
+   `R2_*` value or the email settings are missing, so a misconfigured deploy
+   fails its health check instead of going live. Check the deploy log for the
+   error message.
 3. `PORT` and `HTTP_PORT` are set to `10000` in `render.yaml`: Thruster (the
    image's `CMD`) listens there and runs Puma on port 3000 behind it. Leave
    them as they are.
@@ -968,7 +1126,8 @@ curl.exe -s -X POST "$RENDER/api/v1/login" -H "Origin: https://blog.example.com"
 ```
 
 Production has no demo accounts. Create the first user through
-`POST /api/v1/signup`.
+`POST /api/v1/signup`, then open the link in the verification email (the
+user can't write articles or comments before that).
 
 ### 4. The Worker proxy (Nuxt on Cloudflare Workers)
 
@@ -1004,3 +1163,11 @@ sites' scripts can't read the responses, and the cookie endpoints check
 ## Manual API testing
 
 A Postman collection is in `postman/blog_api.postman_collection.json`.
+
+The collection signs up a fresh user, which is **unverified**, so creating
+articles and comments needs one manual step: after "Sign up", open the
+verification email (letter_opener shows it in the browser, copies are in
+`tmp/letter_opener`), copy the `token` from its link into the collection
+variable `verificationToken`, and run "Verify email". The password reset
+requests at the end of the "Password" folder work the same way with
+`resetToken`.
