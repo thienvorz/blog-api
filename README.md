@@ -333,7 +333,7 @@ with **O** require an allowed `Origin` header. Errors always look like
 | GET            | `/me/article_states?article_ids=1,2,3` | yes | Liked **and** bookmarked among these (max 100 ids). `{ liked_article_ids, bookmarked_article_ids }` |
 | GET            | `/articles/:article_id/comments`      |      |                                                              |
 | POST           | `/articles/:article_id/comments`      | yes  | `comment[body, status, commenter]`; `commenter` is optional and defaults to your username |
-| DELETE         | `/articles/:article_id/comments/:id`  | yes  | Article's author only                                        |
+| DELETE         | `/articles/:article_id/comments/:id`  | yes  | The comment's author or the article's author. A comment with replies stays as a placeholder (`deleted: true`, `body: null`) |
 
 Every article `:id` / `:article_id` above accepts the plain id (`5`) or the
 id followed by a slug (`5-hoc-rails-co-ban`); see [article slugs](#article-slugs-and-urls).
@@ -481,8 +481,9 @@ Each signed-in user can like an article once.
   even for an article that exists. That includes your own private and
   archived articles.
 - Every article response has **`likes_count`**, **`comments_count`** and
-  **`liked_by_me`**. `comments_count` counts **public comments only**, the
-  ones everybody can see, so the article's author also sees the public count.
+  **`liked_by_me`**. `comments_count` counts **public comments only**
+  (replies included, deleted placeholders not), the ones everybody can see,
+  so the article's author also sees the public count.
   `liked_by_me` is always `false` for guests.
 - **`GET /me/likes?article_ids=1,2,3`** returns the ids you have liked among
   the given ones, for example to fill in the hearts on a page rendered as a

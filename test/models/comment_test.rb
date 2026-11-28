@@ -238,6 +238,58 @@ class CommentTest < ActiveSupport::TestCase
     assert comment.valid?
   end
 
+  # --- remove! ------------------------------------------------------------------
+
+  test "remove! checks for replies in the database, not on a stale record" do
+    top = Comment.find(comments(:public_on_alice).id)
+    reply_to(comments(:public_on_alice))
+
+    top.remove!
+
+    assert top.reload.deleted?
+  end
+
+  test "remove! hard-deletes a comment without replies" do
+    comments(:public_on_alice).remove!
+
+    assert_not Comment.exists?(comments(:public_on_alice).id)
+    assert_equal 0, comments_count
+  end
+
+  # Two requests each deleting one of the last two replies, run one after the
+  # other: the second checks the database, not its stale record. (When they
+  # run at once, the parent lock gives the same order; see Comment#remove!.)
+  test "remove! of the last replies purges the placeholder, even with stale records" do
+    top = comments(:public_on_alice)
+    first = reply_to(top)
+    second = reply_to(top)
+    top.soft_delete!
+    stale_first = Comment.find(first.id)
+    stale_second = Comment.find(second.id)
+
+    stale_first.remove!
+    assert Comment.exists?(top.id)
+    stale_second.remove!
+
+    assert_not Comment.exists?(top.id)
+    assert_equal 0, comments_count
+  end
+
+  test "remove! locks the parent and the comment" do
+    reply = reply_to(comments(:public_on_alice))
+
+    assert_queries_match(/FOR UPDATE/, count: 2) { reply.remove! }
+  end
+
+  test "remove! of an already destroyed comment raises RecordNotFound and changes nothing" do
+    comment = comments(:public_on_alice)
+    stale = Comment.find(comment.id)
+    comment.remove!
+
+    assert_raises(ActiveRecord::RecordNotFound) { stale.remove! }
+    assert_equal 0, comments_count
+  end
+
   # --- find_by_param! -----------------------------------------------------------
 
   test "find_by_param! finds a comment by its id" do

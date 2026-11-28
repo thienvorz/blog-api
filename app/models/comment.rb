@@ -58,6 +58,34 @@ class Comment < ApplicationRecord
     deleted_at.present?
   end
 
+  def authored_by?(user)
+    user.present? && user_id == user.id
+  end
+
+  # Deletes the comment the way the API does (DELETE .../comments/:id):
+  # - with replies: soft delete (see #soft_delete!), the replies stay;
+  # - without: a hard delete, and when it was the last reply of a deleted
+  #   placeholder, the placeholder goes too.
+  # Locks the parent (if any) and then the comment, the same order for every
+  # caller, so concurrent deletes in a thread serialize: the last reply's
+  # delete always sees the others gone and purges the placeholder. A reply
+  # being created meanwhile holds a key lock on its parent, so the lock
+  # waits for it and the reply check then sees it. Raises RecordNotFound if
+  # the comment was already destroyed.
+  def remove!
+    transaction do
+      parent&.lock!
+      lock!
+
+      if replies.exists?
+        soft_delete!
+      else
+        destroy!
+        parent.destroy! if parent&.deleted? && !parent.replies.exists?
+      end
+    end
+  end
+
   # Turns the comment into a placeholder for its replies: sets deleted_at and
   # clears the body in the database (deleted text is not kept), which takes
   # it out of comments_count. Runs under a row lock and does nothing when the

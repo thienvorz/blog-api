@@ -45,11 +45,15 @@ module Api
       end
 
       # DELETE /api/v1/articles/:article_id/comments/:id
+      # By the comment's author or the article's author. A comment with
+      # replies stays as a placeholder (body cleared); see Comment#remove!.
       def destroy
         comment = @article.comments.find_by_param!(params[:id])
-        forbid!("Only the article's author can delete its comments") unless @article.authored_by?(current_user)
+        unless comment.authored_by?(current_user) || @article.authored_by?(current_user)
+          forbid!("Only the comment's author or the article's author can delete it")
+        end
 
-        comment.destroy!
+        comment.remove!
         head :no_content
       end
 

@@ -345,12 +345,104 @@ class Api::V1::CommentsControllerTest < ActionDispatch::IntegrationTest
     assert_unauthorized
   end
 
-  test "destroy by a user who is not the article's author returns 403" do
+  test "destroy by neither the comment's nor the article's author returns 403" do
     assert_no_difference "Comment.count" do
       delete api_v1_article_comment_path(@article, comments(:public_on_alice)), headers: auth_headers(@bob), as: :json
     end
     assert_response :forbidden
-    assert_equal [ "Only the article's author can delete its comments" ], json.dig("errors", "base")
+    assert_equal [ "Only the comment's author or the article's author can delete it" ], json.dig("errors", "base")
+  end
+
+  test "the comment's author can delete it on someone else's article" do
+    own = @article.comments.create!(user: @bob, body: "Mine.")
+
+    assert_difference "Comment.count", -1 do
+      delete api_v1_article_comment_path(@article, own), headers: auth_headers(@bob), as: :json
+    end
+    assert_response :no_content
+    assert_equal 1, @article.reload.comments_count
+  end
+
+  test "the article's author can delete a comment by another user" do
+    bobs = @article.comments.create!(user: @bob, body: "Bob's.")
+
+    delete api_v1_article_comment_path(@article, bobs), headers: auth_headers(@alice), as: :json
+    assert_response :no_content
+    assert_not Comment.exists?(bobs.id)
+  end
+
+  test "another signed-in user's comment can't be deleted by a commenter who doesn't own the article" do
+    alices = @article.comments.create!(user: @alice, body: "Alice on her own article.")
+
+    assert_no_difference "Comment.count" do
+      delete api_v1_article_comment_path(@article, alices), headers: auth_headers(@bob), as: :json
+    end
+    assert_response :forbidden
+  end
+
+  # --- Deleting in threads ---------------------------------------------------
+
+  test "destroying a comment with replies leaves a placeholder and keeps the replies" do
+    top = comments(:public_on_alice)
+    reply = reply_to(top)
+
+    assert_no_difference "Comment.count" do
+      delete api_v1_article_comment_path(@article, top), headers: auth_headers(@alice), as: :json
+    end
+    assert_response :no_content
+
+    row = top.reload
+    assert row.deleted?
+    assert_nil row.body
+    assert_equal top, reply.reload.parent
+    assert_equal 1, @article.reload.comments_count # the reply
+
+    get api_v1_article_comments_path(@article), as: :json
+    assert_equal true, json.dig("comments", 0, "deleted")
+    assert_nil json.dig("comments", 0, "body")
+    assert_equal [ reply.id ], reply_ids
+  end
+
+  test "destroying a placeholder again changes nothing" do
+    top = comments(:public_on_alice)
+    reply_to(top)
+    top.soft_delete!
+
+    assert_no_difference [ "Comment.count", "@article.reload.comments_count" ] do
+      delete api_v1_article_comment_path(@article, top), headers: auth_headers(@alice), as: :json
+    end
+    assert_response :no_content
+  end
+
+  test "destroying a reply removes it; the last one also removes a deleted placeholder" do
+    top = comments(:public_on_alice)
+    first = reply_to(top)
+    second = reply_to(top)
+    top.soft_delete!
+
+    assert_difference "Comment.count", -1 do
+      delete api_v1_article_comment_path(@article, first), headers: auth_headers(@bob), as: :json
+    end
+    assert_response :no_content
+    assert Comment.exists?(top.id)
+
+    assert_difference "Comment.count", -2 do
+      delete api_v1_article_comment_path(@article, second), headers: auth_headers(@bob), as: :json
+    end
+    assert_response :no_content
+    assert_not Comment.exists?(top.id)
+    assert_equal 0, @article.reload.comments_count
+  end
+
+  test "destroying the last reply keeps a top-level comment that isn't deleted" do
+    top = comments(:public_on_alice)
+    reply = reply_to(top)
+
+    delete api_v1_article_comment_path(@article, reply), headers: auth_headers(@bob), as: :json
+
+    assert_response :no_content
+    assert Comment.exists?(top.id)
+    assert_equal 1, @article.reload.comments_count
   end
 
   test "destroy returns 404 when the comment belongs to a different article" do
