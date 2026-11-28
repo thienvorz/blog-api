@@ -14,6 +14,9 @@ class Article < ApplicationRecord
   # of the article's own DELETE. `dependent: :delete_all` would cost a DELETE
   # plus a pointless likes_count UPDATE on the row about to be deleted.
   has_many :likes
+  # Also removed by the foreign-key cascade. Bookmarks of an article that
+  # became private or archived are kept; the queries hide them from others.
+  has_many :bookmarks
 
   has_one_attached_image :cover_image, variants: {
     card: { resize_to_fill: [ 800, 450 ] },   # 16:9 crop for list cards

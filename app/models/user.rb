@@ -11,6 +11,9 @@ class User < ApplicationRecord
   # delete_all skips the counter cache, so uncount_likes runs first (prepend).
   has_many :likes, dependent: :delete_all
   before_destroy :uncount_likes, prepend: true
+  # Articles the user saved for later. No `dependent:`: there is no counter to
+  # fix, so the foreign-key cascade removes them with the user's own DELETE.
+  has_many :bookmarks
   has_many :refresh_tokens, dependent: :delete_all
 
   has_one_attached_image :avatar, variants: {

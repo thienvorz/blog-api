@@ -1,0 +1,4 @@
+bob_bookmarks_alice_public:
+  user: bob
+  article: alice_public
+  created_at: <%= 1.hour.ago %>
