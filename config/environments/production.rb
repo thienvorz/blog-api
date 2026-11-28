@@ -49,27 +49,29 @@ Rails.application.configure do
   # Don't log any deprecations.
   config.active_support.report_deprecations = false
 
-  # Replace the default in-process memory cache store with a durable alternative.
-  # config.cache_store = :mem_cache_store
+  # Rails.cache (also the store of the rate limits) is Rails' default file
+  # store, spelled out here. It is on the container's disk: per instance, and
+  # emptied by every deploy and every spin-down of the free plan, which only
+  # resets the rate-limit counters. No Solid Cache, so the cache never touches
+  # Neon. README "Email" has the trade-offs.
+  config.cache_store = :file_store, Rails.root.join("tmp/cache")
 
-  # Replace the default in-process and non-durable queuing backend for Active Job.
-  # config.active_job.queue_adapter = :resque
+  # Jobs (only emails, via deliver_later) run in a thread pool inside the Puma
+  # process. No Solid Queue: its workers poll the database, which would keep
+  # Neon's compute awake. Trade-off: a job that hasn't run yet is lost when
+  # the process stops (deploy, crash, spin-down), and failed jobs aren't kept.
+  # README "Email" explains it.
+  config.active_job.queue_adapter = :async
 
-  # Ignore bad email addresses and do not raise email delivery errors.
-  # Set this to true and configure the email server for immediate delivery to raise delivery errors.
-  # config.action_mailer.raise_delivery_errors = false
+  # Render's free plan blocks outgoing SMTP ports, so email goes through an
+  # HTTP API provider. MAIL_DELIVERY_METHOD names its Action Mailer delivery
+  # method (registered by the provider's gem); config/initializers/mail.rb
+  # refuses to boot when it is missing or not registered. Settings such as the
+  # API key also come from ENV (README "Email").
+  config.action_mailer.delivery_method = ENV["MAIL_DELIVERY_METHOD"].to_sym if ENV["MAIL_DELIVERY_METHOD"].present?
 
-  # Set host to be used by links generated in mailer templates.
-  config.action_mailer.default_url_options = { host: "example.com" }
-
-  # Specify outgoing SMTP server. Remember to add smtp/* credentials via bin/rails credentials:edit.
-  # config.action_mailer.smtp_settings = {
-  #   user_name: Rails.application.credentials.dig(:smtp, :user_name),
-  #   password: Rails.application.credentials.dig(:smtp, :password),
-  #   address: "smtp.example.com",
-  #   port: 587,
-  #   authentication: :plain
-  # }
+  # Delivery errors make the job fail, so they show up in the log.
+  config.action_mailer.raise_delivery_errors = true
 
   # Enable locale fallbacks for I18n (makes lookups for any locale fall back to
   # the I18n.default_locale when a translation cannot be found).

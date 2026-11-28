@@ -1,4 +1,5 @@
 class ApplicationMailer < ActionMailer::Base
-  default from: "from@example.com"
+  # MAIL_FROM (config/initializers/mail.rb), read per message.
+  default from: -> { Rails.configuration.x.mail.from }
   layout "mailer"
 end

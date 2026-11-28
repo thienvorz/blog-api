@@ -55,3 +55,8 @@ group :development, :test do
   # Omakase Ruby styling [https://github.com/rails/rubocop-rails-omakase/]
   gem "rubocop-rails-omakase", require: false
 end
+
+group :development do
+  # Opens sent emails in the browser instead of delivering them
+  gem "letter_opener", "~> 1.10"
+end
