@@ -24,6 +24,11 @@ Rails.application.routes.draw do
         post "reset", to: "password_resets#update"
       end
 
+      # Email verification: the emailed link's token (no login needed), and
+      # sending that email again (the current user).
+      post "email/verify", to: "email_verifications#verify", as: :email_verify
+      post "me/email_verification", to: "email_verifications#create", as: :me_email_verification
+
       # The current user's own profile.
       resource :me, only: %i[show update], controller: "profiles"
       patch "me/password", to: "passwords#update", as: :me_password

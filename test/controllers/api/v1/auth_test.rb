@@ -69,6 +69,7 @@ class Api::V1::AuthTest < ActionDispatch::IntegrationTest
     assert_equal "New_User1", json.dig("user", "username")
     assert_nil json.dig("user", "avatar")
     assert_nil json.dig("user", "email_verified_at")
+    assert_enqueued_email_with UserMailer, :email_verification, args: [ user ]
 
     # The refresh token is stored only as a digest.
     assert_nil RefreshToken.find_by(token_digest: refresh_cookie)
@@ -85,6 +86,7 @@ class Api::V1::AuthTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_content
     assert_equal [ "has already been taken" ], json.dig("errors", "email")
     assert_nil refresh_set_cookie
+    assert_no_enqueued_emails
   end
 
   test "signup returns 422 for invalid email, short password and confirmation mismatch" do

@@ -14,8 +14,11 @@ module Api
       # PATCH/PUT /api/v1/me
       # { "user": { "username": "...", "email": "..." } } as JSON, or
       # multipart/form-data with user[avatar] (a file) and/or user[remove_avatar]=true.
+      # A new email is unverified (User clears email_verified_at) and gets an
+      # email with a verification link.
       def update
         if current_user.update(profile_params)
+          UserMailer.email_verification(current_user).deliver_later if current_user.saved_change_to_email?
           render json: UserSerializer.call(current_user)
         else
           render_validation_errors(current_user)

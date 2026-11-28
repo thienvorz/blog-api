@@ -32,16 +32,26 @@ class Api::V1::ProfilesControllerTest < ActionDispatch::IntegrationTest
     assert_response :ok
     assert_equal [ "Alice_2", "new@example.com" ], json.values_at("username", "email")
     assert_equal [ "Alice_2", "new@example.com" ], @alice.reload.values_at(:username, :email)
-    # The new address is not verified yet.
+    # The new address is not verified yet, and gets a verification email.
     assert_nil json["email_verified_at"]
     assert_nil @alice.email_verified_at
+    assert_enqueued_email_with UserMailer, :email_verification, args: [ @alice ]
   end
 
-  test "update keeps the verification when the email stays the same" do
+  test "update keeps the verification when the email stays the same, and sends nothing" do
     patch api_v1_me_path, params: { user: { username: "Alice_2", email: "ALICE@example.com" } }, headers: auth_headers(@alice), as: :json
 
     assert_response :ok
     assert_equal "2026-01-01T00:00:00.000Z", json["email_verified_at"]
+    assert_no_enqueued_emails
+  end
+
+  test "a failed update sends no verification email" do
+    patch api_v1_me_path, params: { user: { email: "bob@example.com" } }, headers: auth_headers(@alice), as: :json
+
+    assert_response :unprocessable_content
+    assert_no_enqueued_emails
+    assert @alice.reload.email_verified?
   end
 
   test "email_verified_at can't be set through the profile" do
