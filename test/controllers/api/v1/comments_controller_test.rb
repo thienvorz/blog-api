@@ -7,8 +7,28 @@ class Api::V1::CommentsControllerTest < ActionDispatch::IntegrationTest
     @article = articles(:alice_public)
   end
 
+  COMMENT_KEYS = %w[article_id author body commenter created_at deleted edited_at id parent_id reply_to status updated_at].freeze
+  THREAD_KEYS = (COMMENT_KEYS + %w[replies]).sort.freeze
+
   def comment_ids
     json["comments"].map { |comment| comment["id"] }
+  end
+
+  def reply_ids(thread_index = 0)
+    json.dig("comments", thread_index, "replies").map { |reply| reply["id"] }
+  end
+
+  # Fixture comments share one created_at, so their order is their id order.
+  def replies_by_thread
+    json["comments"].to_h { |thread| [ thread["id"], thread["replies"].map { |reply| reply["id"] } ] }
+  end
+
+  def reply_to(comment, user: @bob, **attrs)
+    comment.article.comments.create!(user: user, body: "A reply.", parent: comment, **attrs)
+  end
+
+  def post_comment(attrs, user: @bob, article: @article)
+    post api_v1_article_comments_path(article), params: { comment: attrs }, headers: auth_headers(user), as: :json
   end
 
   # --- GET /api/v1/articles/:article_id/comments -----------------------------
@@ -17,7 +37,7 @@ class Api::V1::CommentsControllerTest < ActionDispatch::IntegrationTest
     get api_v1_article_comments_path(@article), as: :json
     assert_response :ok
     assert_equal [ comments(:public_on_alice).id ], comment_ids
-    assert_equal %w[article_id author body commenter created_at id status updated_at], json["comments"].first.keys.sort
+    assert_equal THREAD_KEYS, json["comments"].first.keys.sort
 
     get api_v1_article_comments_path(@article), headers: auth_headers(@bob), as: :json
     assert_equal [ comments(:public_on_alice).id ], comment_ids
@@ -78,6 +98,78 @@ class Api::V1::CommentsControllerTest < ActionDispatch::IntegrationTest
 
     get api_v1_article_comments_path(articles(:alice_private)), as: :json
     assert_response :not_found
+  end
+
+  # --- Replies in the index --------------------------------------------------
+
+  test "index nests replies under their top-level comment, both oldest first" do
+    top = comments(:public_on_alice)
+    first = reply_to(top, user: @bob)
+    second = reply_to(first, user: @alice)
+    later_top = @article.comments.create!(user: @bob, body: "Later.")
+    later_reply = reply_to(later_top, user: @alice)
+
+    get api_v1_article_comments_path(@article), as: :json
+
+    assert_response :ok
+    assert_equal [ top.id, later_top.id ], comment_ids
+    assert_equal [ first.id, second.id ], reply_ids(0)
+    assert_equal [ later_reply.id ], reply_ids(1)
+
+    thread = json["comments"][0]
+    assert_equal THREAD_KEYS, thread.keys.sort
+    assert_nil thread["parent_id"]
+    assert_nil thread["reply_to"]
+
+    direct, nested = thread["replies"]
+    assert_equal COMMENT_KEYS, direct.keys.sort
+    assert_equal top.id, direct["parent_id"]
+    assert_nil direct["reply_to"]
+    assert_equal top.id, nested["parent_id"]
+    assert_equal({ "id" => @bob.id, "username" => "Bob_Builder" }, nested["reply_to"])
+    assert_equal false, nested["deleted"]
+    assert_nil nested["edited_at"]
+  end
+
+  test "index hides non-public replies and threads from everyone but the article's author" do
+    top = comments(:public_on_alice)
+    public_reply = reply_to(top)
+    private_reply = reply_to(top, status: "private")
+    hidden_thread_reply = reply_to(comments(:private_on_alice), status: "public")
+
+    get api_v1_article_comments_path(@article), headers: auth_headers(@bob), as: :json
+    assert_equal [ top.id ], comment_ids
+    assert_equal [ public_reply.id ], reply_ids
+
+    get api_v1_article_comments_path(@article), headers: auth_headers(@alice), as: :json
+    assert_equal({ top.id => [ public_reply.id, private_reply.id ], comments(:private_on_alice).id => [ hidden_thread_reply.id ] },
+                 replies_by_thread)
+  end
+
+  test "index shows a deleted comment as a placeholder while it has visible replies" do
+    top = comments(:public_on_alice)
+    reply = reply_to(top)
+    top.soft_delete!
+
+    get api_v1_article_comments_path(@article), as: :json
+
+    placeholder = json["comments"].first
+    assert_equal top.id, placeholder["id"]
+    assert_equal true, placeholder["deleted"]
+    assert_nil placeholder["body"]
+    assert_equal [ reply.id ], reply_ids
+  end
+
+  test "index leaves out a deleted comment whose replies the viewer can't see" do
+    top = comments(:public_on_alice)
+    reply_to(top, status: "private")
+    top.soft_delete!
+
+    get api_v1_article_comments_path(@article), as: :json
+    assert_equal [], comment_ids
+
+    get api_v1_article_comments_path(@article), headers: auth_headers(@alice), as: :json
+    assert_equal [ top.id, comments(:private_on_alice).id ].sort, comment_ids.sort
   end
 
   # --- POST /api/v1/articles/:article_id/comments ----------------------------
@@ -150,6 +242,75 @@ class Api::V1::CommentsControllerTest < ActionDispatch::IntegrationTest
   test "create returns 404 for a missing article" do
     post api_v1_article_comments_path(article_id: 0), params: { comment: { commenter: "B", body: "Hi" } }, headers: auth_headers(@bob), as: :json
     assert_response :not_found
+  end
+
+  test "create returns a comment without replies, and a top-level one has no parent_id" do
+    post_comment({ body: "Top level", parent_id: nil })
+
+    assert_response :created
+    assert_equal COMMENT_KEYS, json.keys.sort
+    assert_nil json["parent_id"]
+    assert_nil json["reply_to"]
+    assert_equal false, json["deleted"]
+    assert_nil json["edited_at"]
+  end
+
+  # --- Replies ---------------------------------------------------------------
+
+  test "create with parent_id replies to a top-level comment and counts it" do
+    top = comments(:public_on_alice)
+
+    post_comment({ body: "I agree", parent_id: top.id })
+
+    assert_response :created
+    assert_equal COMMENT_KEYS, json.keys.sort
+    assert_equal top.id, json["parent_id"]
+    assert_nil json["reply_to"]
+    assert_equal top, Comment.find(json["id"]).parent
+    assert_equal 2, @article.reload.comments_count
+  end
+
+  test "a reply to a reply joins the thread and names whom it answered" do
+    top = comments(:public_on_alice)
+    bobs = reply_to(top, user: @bob)
+
+    post_comment({ body: "@Bob_Builder thanks", parent_id: bobs.id.to_s }, user: @alice)
+
+    assert_response :created
+    assert_equal top.id, json["parent_id"]
+    assert_equal({ "id" => @bob.id, "username" => "Bob_Builder" }, json["reply_to"])
+  end
+
+  test "create returns 404 for a parent that is missing, malformed, on another article or hidden" do
+    on_bob = comments(:on_bob)
+    [ 0, "abc", "#{comments(:public_on_alice).id}abc", "0#{comments(:public_on_alice).id}", on_bob.id,
+      comments(:private_on_alice).id ].each do |parent_id|
+      assert_no_difference "Comment.count" do
+        post_comment({ body: "Hi", parent_id: parent_id })
+      end
+      assert_response :not_found, parent_id.inspect
+      assert_equal [ "not found" ], json.dig("errors", "comment"), parent_id.inspect
+    end
+  end
+
+  test "the article's author can reply to a private comment, and the reply stays private" do
+    post_comment({ body: "Thanks", parent_id: comments(:private_on_alice).id }, user: @alice)
+
+    assert_response :created
+    assert_equal "private", json["status"]
+    assert_equal 1, @article.reload.comments_count
+  end
+
+  test "create returns 422 for a direct reply to a deleted comment" do
+    top = comments(:public_on_alice)
+    reply_to(top)
+    top.soft_delete!
+
+    assert_no_difference "Comment.count" do
+      post_comment({ body: "Hi", parent_id: top.id })
+    end
+    assert_response :unprocessable_content
+    assert_equal [ "has been deleted" ], json.dig("errors", "parent")
   end
 
   # --- DELETE /api/v1/articles/:article_id/comments/:id ----------------------

@@ -111,7 +111,32 @@ class ListQueryCountsTest < ActionDispatch::IntegrationTest
     add = ->(n) { n.times { article.comments.create!(user: create_user_with_avatar, body: "A comment.") } }
 
     # The article, comments, their users, avatar attachments, avatar blobs.
+    # No reply_to_user query: no comment has one, so the preloader skips it.
     assert_constant_query_count(5, add: add, listed: -> { json["comments"].size }) do
+      get api_v1_article_comments_path(article)
+    end
+  end
+
+  test "GET /articles/:id/comments with replies as a guest" do
+    article = create_user_with_avatar.articles.create!(title: "Threads", body: "Body of the article.")
+    # Each thread: a top-level comment, a reply to it, and a reply to that
+    # reply (which has a reply_to_user), all by different users.
+    add = lambda do |n|
+      n.times do
+        top = article.comments.create!(user: create_user_with_avatar, body: "A comment.")
+        reply = article.comments.create!(user: create_user_with_avatar, body: "A reply.", parent: top)
+        article.comments.create!(user: create_user_with_avatar, body: "A reply to a reply.", parent: reply)
+      end
+    end
+    listed = lambda do
+      replies = json["comments"].map { |thread| thread["replies"] }
+      assert(replies.all? { |thread_replies| thread_replies.size == 2 && thread_replies.last["reply_to"] }, "every thread has its replies")
+      replies.size
+    end
+
+    # The article, all comments in one query (top-level and replies), their
+    # users, avatar attachments, avatar blobs, the reply_to users.
+    assert_constant_query_count(6, add: add, listed: listed) do
       get api_v1_article_comments_path(article)
     end
   end

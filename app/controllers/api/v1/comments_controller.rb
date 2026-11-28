@@ -5,20 +5,37 @@ module Api
       before_action :set_article
 
       # GET /api/v1/articles/:article_id/comments
+      # Top-level comments, each with its replies nested, both oldest first.
       # The article's author sees every comment; everyone else sees public ones.
+      # One query loads the whole tree (top-level comments and replies alike),
+      # grouped here, so the count doesn't grow with the number of threads.
       def index
-        comments = @article.authored_by?(current_user) ? @article.comments : @article.comments.publicly_visible
         # strict_loading: a lazy load here would be one query per comment (see
         # Article.with_serialized_associations).
-        comments = comments.preload(user: { avatar_attachment: :blob }).strict_loading
-        render json: { comments: comments.order(:created_at, :id).map { |comment| CommentSerializer.call(comment) } }
+        comments = visible_comments.preload(:reply_to_user, user: { avatar_attachment: :blob })
+                                   .strict_loading.order(:created_at, :id).to_a
+        replies = comments.select(&:parent_id).group_by(&:parent_id)
+
+        # A reply whose parent isn't listed is never shown on its own. A
+        # deleted placeholder is shown only while it has visible replies.
+        threads = comments.reject(&:parent_id).filter_map do |comment|
+          thread_replies = replies.fetch(comment.id, [])
+          CommentSerializer.thread(comment, thread_replies) unless comment.deleted? && thread_replies.empty?
+        end
+
+        render json: { comments: threads }
       end
 
       # POST /api/v1/articles/:article_id/comments
       # The comment belongs to the signed-in user; `commenter` (display name)
-      # defaults to their username.
+      # defaults to their username. With `parent_id` it is a reply: the parent
+      # must be a comment the user can see on this article (else 404), and a
+      # reply to a reply joins that reply's thread (see Comment).
       def create
-        comment = @article.comments.new(comment_params.merge(user: current_user))
+        attrs = comment_params
+        parent_id = attrs.delete(:parent_id)
+        parent = visible_comments.find_by_param!(parent_id) unless parent_id.nil?
+        comment = @article.comments.new(attrs.merge(user: current_user, parent: parent))
 
         if comment.save
           render json: CommentSerializer.call(comment), status: :created
@@ -41,8 +58,13 @@ module Api
           @article = Article.visible_to(current_user).find_by_param!(params[:article_id])
         end
 
+        # The article's author sees every comment; everyone else public ones.
+        def visible_comments
+          @article.authored_by?(current_user) ? @article.comments : @article.comments.publicly_visible
+        end
+
         def comment_params
-          params.require(:comment).permit(:commenter, :body, :status)
+          params.require(:comment).permit(:commenter, :body, :status, :parent_id)
         end
     end
   end
