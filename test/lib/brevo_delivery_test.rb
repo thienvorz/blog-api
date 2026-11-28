@@ -50,7 +50,7 @@ class BrevoDeliveryTest < ActiveSupport::TestCase
     assert_equal "Reset your password", body["subject"]
     assert_equal email.html_part.decoded, body["htmlContent"]
     assert_equal email.text_part.decoded, body["textContent"]
-    assert_match "/reset-password?token=", body["textContent"]
+    assert_match "/reset-password#token=", body["textContent"]
     assert_equal %w[htmlContent sender subject textContent to], body.keys.sort
   end
 

@@ -4,11 +4,14 @@ class ApplicationMailer < ActionMailer::Base
   layout "mailer"
 
   private
-    # A link to a page of the frontend (APP_URL), never to this API:
+    # A link to a page of the frontend (APP_URL), never to this API. The
+    # params go in the URL fragment, which browsers never send to a server,
+    # so tokens stay out of the Worker's and Rails' request logs (and out of
+    # Referer headers):
     # frontend_url("/reset-password", token: "...") ->
-    # "https://blog.example.com/reset-password?token=..."
-    def frontend_url(path, **query)
+    # "https://blog.example.com/reset-password#token=..."
+    def frontend_url(path, **fragment)
       url = Rails.configuration.x.mail.app_url + path
-      query.empty? ? url : "#{url}?#{URI.encode_www_form(query)}"
+      fragment.empty? ? url : "#{url}##{URI.encode_www_form(fragment)}"
     end
 end

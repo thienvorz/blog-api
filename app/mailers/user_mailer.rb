@@ -5,7 +5,7 @@
 # The token is generated here, when the job delivers the email, so it never
 # appears in the job's (logged) arguments, only in the email itself.
 class UserMailer < ApplicationMailer
-  # Links to the frontend's /reset-password?token=..., which sends the token
+  # Links to the frontend's /reset-password#token=..., which sends the token
   # with the new password to POST /api/v1/password/reset.
   def password_reset(user)
     @user = user
@@ -15,7 +15,7 @@ class UserMailer < ApplicationMailer
     mail(to: user.email, subject: "Reset your password")
   end
 
-  # Links to the frontend's /verify-email?token=..., which sends the token
+  # Links to the frontend's /verify-email#token=..., which sends the token
   # to POST /api/v1/email/verify.
   def email_verification(user)
     @user = user

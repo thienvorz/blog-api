@@ -305,12 +305,20 @@ Settings live in `config/initializers/auth.rb` (`config.x.auth`).
 
 Both work with a link that Rails emails to the user. Links point to the
 **frontend** (`APP_URL`), never to this API; the frontend page reads the
-`token` query parameter and posts it to the API:
+token from the URL **fragment** (`#token=...`) and posts it to the API:
 
 | Email                | Link                                  | The page then calls          | Token valid for |
 | -------------------- | ------------------------------------- | ---------------------------- | --------------- |
-| Verify your email    | `APP_URL/verify-email?token=...`      | `POST /email/verify`         | 24 hours        |
-| Reset your password  | `APP_URL/reset-password?token=...`    | `POST /password/reset`       | 15 minutes      |
+| Verify your email    | `APP_URL/verify-email#token=...`      | `POST /email/verify`         | 24 hours        |
+| Reset your password  | `APP_URL/reset-password#token=...`    | `POST /password/reset`       | 15 minutes      |
+
+The token is in the fragment, not the query string, because browsers never
+send the fragment to a server: opening the link doesn't put the token in the
+Cloudflare Worker's or Rails' request logs, and it isn't in `Referer`
+headers. It reaches Rails only in the JSON body of the POST, where the
+`token` param is filtered from the log. The value is form-encoded
+(`URI.encode_www_form`), so read it with `URLSearchParams` on the raw
+`location.hash`.
 
 Tokens are signed (Rails `generates_token_for`), so nothing is stored for
 them. Each works **once**: the verification token is tied to the email

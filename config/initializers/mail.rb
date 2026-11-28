@@ -10,7 +10,7 @@ Rails.application.configure do
   mail = config.x.mail
 
   # Links in emails point to the frontend, not to this API, e.g.
-  # "#{app_url}/reset-password?token=...". No trailing slash.
+  # "#{app_url}/reset-password#token=...". No trailing slash.
   default_app_url = Rails.env.production? ? "" : "http://localhost:5173"
   mail.app_url = ENV.fetch("APP_URL", default_app_url).strip.delete_suffix("/")
 

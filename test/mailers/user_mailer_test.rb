@@ -2,16 +2,23 @@ require "test_helper"
 
 class UserMailerTest < ActionMailer::TestCase
   # The one link to the frontend in both parts of +email+, and its token.
+  # The token is in the fragment (#token=...), which browsers don't send to
+  # servers, never in the query string, which ends up in request logs.
   def link_and_token(email, path)
-    pattern = %r{http://localhost:5173#{Regexp.escape(path)}\?token=[^\s"<]+}
+    pattern = %r{http://localhost:5173#{Regexp.escape(path)}#token=[^\s"<]+}
     text_link = email.text_part.body.to_s[pattern]
     html_link = CGI.unescapeHTML(email.html_part.body.to_s[pattern].to_s)
 
-    assert text_link, "no #{path} link in the text part"
+    assert text_link, "no #{path}#token= link in the text part"
     assert_equal text_link, html_link, "the parts link to different URLs"
     assert_equal 1, email.text_part.body.to_s.scan(pattern).size
 
-    [ text_link, URI.decode_www_form(URI.parse(text_link).query).to_h.fetch("token") ]
+    uri = URI.parse(text_link)
+    assert_nil uri.query, "the link has a query string"
+    assert_no_match "?token=", email.text_part.body.to_s
+    assert_no_match "?token=", email.html_part.body.to_s
+
+    [ text_link, URI.decode_www_form(uri.fragment).to_h.fetch("token") ]
   end
 
   test "password_reset links to the frontend with a token for the user" do
@@ -47,9 +54,9 @@ class UserMailerTest < ActionMailer::TestCase
     original = mail.app_url
     mail.app_url = "https://blog.example.com"
 
-    link = UserMailer.password_reset(users(:alice)).text_part.body.to_s[%r{\S+/reset-password\?token=\S+}]
+    link = UserMailer.password_reset(users(:alice)).text_part.body.to_s[%r{\S+/reset-password#token=\S+}]
 
-    assert link.start_with?("https://blog.example.com/reset-password?token="), link
+    assert link.start_with?("https://blog.example.com/reset-password#token="), link
   ensure
     mail.app_url = original
   end
