@@ -29,7 +29,7 @@ module Api
 
       # DELETE /api/v1/articles/:article_id/comments/:id
       def destroy
-        comment = @article.comments.find(params[:id])
+        comment = @article.comments.find_by_param!(params[:id])
         forbid!("Only the article's author can delete its comments") unless @article.authored_by?(current_user)
 
         comment.destroy!

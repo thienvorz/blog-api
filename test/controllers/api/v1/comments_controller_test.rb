@@ -199,4 +199,17 @@ class Api::V1::CommentsControllerTest < ActionDispatch::IntegrationTest
     assert_response :not_found
     assert_equal [ "not found" ], json.dig("errors", "comment")
   end
+
+  # The integer cast used to read "7abc" and "07" as comment 7.
+  test "destroy returns 404 for a malformed comment id" do
+    id = comments(:public_on_alice).id
+
+    [ "#{id}abc", "0#{id}", "0", "abc" ].each do |param|
+      assert_no_difference "Comment.count" do
+        delete api_v1_article_comment_path(@article, id: param), headers: auth_headers(@alice), as: :json
+      end
+      assert_response :not_found, param
+      assert_equal [ "not found" ], json.dig("errors", "comment"), param
+    end
+  end
 end

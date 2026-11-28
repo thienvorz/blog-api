@@ -337,6 +337,8 @@ with **O** require an allowed `Origin` header. Errors always look like
 
 Every article `:id` / `:article_id` above accepts the plain id (`5`) or the
 id followed by a slug (`5-hoc-rails-co-ban`); see [article slugs](#article-slugs-and-urls).
+A comment `:id` is the plain id only: 1–19 digits without a leading zero.
+Anything else (`7abc`, `07`, `0`, `abc`) is a 404 `{"errors":{"comment":["not found"]}}`.
 
 ### Users and profiles
 

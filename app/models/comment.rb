@@ -21,6 +21,21 @@ class Comment < ApplicationRecord
   after_create { adjust_comments_count(article_id, 1) if counted?(status) }
   after_update :recount_after_update
 
+  # A comment id in a URL: a positive integer of up to 19 digits (bigint),
+  # nothing else. Unlike Article::PARAM_FORMAT there is no slug part.
+  PARAM_FORMAT = /\A[1-9][0-9]{0,18}\z/
+
+  # Finds a comment by a URL param. Call it on a scope (@article.comments).
+  # Raises RecordNotFound (404 errors.comment) for a malformed param ("7abc",
+  # "07", "0", "abc") without querying. Never use find(params[:id]) or to_i:
+  # the integer cast reads "7abc" as 7.
+  def self.find_by_param!(param)
+    id = param.to_s
+    raise ActiveRecord::RecordNotFound.new("Couldn't find Comment: malformed id", name) unless PARAM_FORMAT.match?(id)
+
+    find(id)
+  end
+
   private
     def counted?(status)
       status == "public"

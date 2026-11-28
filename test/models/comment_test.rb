@@ -78,4 +78,34 @@ class CommentTest < ActiveSupport::TestCase
     assert_no_queries_match(/UPDATE "articles"/) { @article.destroy! }
     assert_not Like.exists?(article_id: @article.id)
   end
+
+  # --- find_by_param! -----------------------------------------------------------
+
+  test "find_by_param! finds a comment by its id" do
+    comment = comments(:public_on_alice)
+
+    assert_equal comment, @article.comments.find_by_param!(comment.id.to_s)
+    assert_equal comment, @article.comments.find_by_param!(comment.id)
+  end
+
+  test "find_by_param! rejects a malformed id without querying" do
+    id = comments(:public_on_alice).id
+    [ "#{id}abc", "0#{id}", "0", "00", "abc", "", " ", "#{id}-x", "#{id}.0", " #{id}", "#{id} ", "#{id}\n", "+#{id}",
+      "-#{id}", "1" * 20, nil, [ id.to_s ], { id: id } ].each do |param|
+      assert_no_queries do
+        error = assert_raises(ActiveRecord::RecordNotFound, param.inspect) { @article.comments.find_by_param!(param) }
+        assert_equal "Comment", error.model
+      end
+    end
+  end
+
+  test "find_by_param! raises RecordNotFound for a well-formed id of no comment, even beyond bigint" do
+    [ "999999999", "9" * 19 ].each do |param|
+      assert_raises(ActiveRecord::RecordNotFound, param) { Comment.find_by_param!(param) }
+    end
+  end
+
+  test "find_by_param! respects the scope it is called on" do
+    assert_raises(ActiveRecord::RecordNotFound) { @article.comments.find_by_param!(comments(:on_bob).id.to_s) }
+  end
 end
