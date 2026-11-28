@@ -1,0 +1,9 @@
+Hi <%= @user.username %>,
+
+Please confirm that <%= @user.email %> is your email address by opening this link:
+
+<%= @url %>
+
+The link expires in <%= @expires_in %>. Until you confirm, you can read but not write articles or comments.
+
+If you didn't create an account, ignore this email.

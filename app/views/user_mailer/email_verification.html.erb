@@ -1,0 +1,9 @@
+<p>Hi <%= @user.username %>,</p>
+
+<p>Please confirm that <%= @user.email %> is your email address by opening this link:</p>
+
+<p><a href="<%= @url %>">Verify your email address</a></p>
+
+<p>The link expires in <%= @expires_in %>. Until you confirm, you can read but not write articles or comments.</p>
+
+<p>If you didn't create an account, ignore this email.</p>
