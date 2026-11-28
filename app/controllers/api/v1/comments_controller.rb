@@ -3,6 +3,9 @@ module Api
     class CommentsController < ApplicationController
       before_action :authenticate_user!, only: %i[create update destroy]
       before_action :set_article
+      # After set_article, so an article the user can't see stays a 404.
+      # Only creating (replies too) needs a verified email.
+      before_action :require_verified_email!, only: :create
 
       # GET /api/v1/articles/:article_id/comments
       # Top-level comments, each with its replies nested, both oldest first.

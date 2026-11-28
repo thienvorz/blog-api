@@ -82,6 +82,17 @@ class ApplicationController < ActionController::API
       render_errors({ base: [ "Authentication required: missing, invalid, or expired token" ] }, status: :unauthorized)
     end
 
+    UNVERIFIED_EMAIL_MESSAGE = "Verify your email address to create articles and comments"
+
+    # After authenticate_user!. Unverified users can log in and read, but not
+    # write: 403 under its own key, so clients can tell it apart from other
+    # 403s and offer to resend the email (POST /api/v1/me/email_verification).
+    def require_verified_email!
+      return if current_user.email_verified?
+
+      render_errors({ email_verification: [ UNVERIFIED_EMAIL_MESSAGE ] }, status: :forbidden)
+    end
+
     def forbid!(message = "You are not allowed to perform this action")
       raise Forbidden, message
     end

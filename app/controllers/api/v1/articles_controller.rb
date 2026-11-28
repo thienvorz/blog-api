@@ -4,6 +4,8 @@ module Api
       include Paginatable
 
       before_action :authenticate_user!, only: %i[create update destroy]
+      # Only creating needs a verified email; editing and deleting don't.
+      before_action :require_verified_email!, only: :create
       before_action :set_article, only: %i[update destroy]
       before_action :authorize_author!, only: %i[update destroy]
 

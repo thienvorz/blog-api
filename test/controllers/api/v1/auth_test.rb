@@ -75,7 +75,14 @@ class Api::V1::AuthTest < ActionDispatch::IntegrationTest
     assert_nil RefreshToken.find_by(token_digest: refresh_cookie)
     assert RefreshToken.find_by(token_digest: RefreshToken.digest(refresh_cookie))
 
-    post api_v1_articles_path, params: { article: { title: "Hi", body: "Long enough body" } }, headers: auth_headers(json["access_token"]), as: :json
+    # The access token works, but writing needs a verified email first.
+    access_token = json["access_token"]
+    post api_v1_articles_path, params: { article: { title: "Hi", body: "Long enough body" } }, headers: auth_headers(access_token), as: :json
+    assert_response :forbidden
+    assert json.dig("errors", "email_verification").present?
+
+    user.verify_email!
+    post api_v1_articles_path, params: { article: { title: "Hi", body: "Long enough body" } }, headers: auth_headers(access_token), as: :json
     assert_response :created
   end
 
