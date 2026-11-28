@@ -24,6 +24,9 @@ Rails.application.routes.draw do
       get "me/likes", to: "my_likes#index", as: :me_likes
       # The current user's saved articles, newest saved first (paginated).
       get "me/bookmarks", to: "my_bookmarks#index", as: :me_bookmarks
+      # Liked and bookmarked state of the given articles in one request
+      # (?article_ids=1,2,3), for pages rendered as a guest.
+      get "me/article_states", to: "my_article_states#index", as: :me_article_states
 
       # Public profiles, looked up case-insensitively by username.
       get "users/:username", to: "users#show", as: :user

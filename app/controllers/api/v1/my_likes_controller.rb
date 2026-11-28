@@ -3,17 +3,9 @@ module Api
     # The current user's liked state for a set of articles. The SSR frontend
     # renders article lists as a guest (liked_by_me is false there), then asks
     # this once per page after login to fill in the hearts.
+    # GET /me/article_states answers this and the bookmarked state at once.
     class MyLikesController < ApplicationController
-      MAX_ARTICLE_IDS = 100
-      # Positive integers up to 19 digits (bigint). Values above the bigint
-      # maximum are valid syntax; they simply match no article.
-      ARTICLE_ID_FORMAT = /\A[1-9][0-9]{0,18}\z/
-
-      class InvalidArticleIds < StandardError; end
-
-      rescue_from InvalidArticleIds do |error|
-        render_errors({ article_ids: [ error.message ] }, status: :bad_request)
-      end
+      include ArticleIdsParam
 
       before_action :authenticate_user!
 
@@ -29,19 +21,6 @@ module Api
       end
 
       private
-        # Comma-separated ids; blanks around commas are ignored. A missing
-        # param is a 400 (ParameterMissing); an empty one means no ids.
-        def article_ids_param
-          raw = params.fetch(:article_ids)
-          raise InvalidArticleIds, "must be a comma-separated list of article ids" unless raw.is_a?(String)
-
-          ids = raw.split(",").map(&:strip).reject(&:empty?).uniq
-          raise InvalidArticleIds, "must be a comma-separated list of article ids" unless ids.all? { |id| ARTICLE_ID_FORMAT.match?(id) }
-          raise InvalidArticleIds, "must contain at most #{MAX_ARTICLE_IDS} ids" if ids.size > MAX_ARTICLE_IDS
-
-          ids.map(&:to_i)
-        end
-
         # One query: the user's likes whose article is among the visible ones.
         def liked_visible_ids(ids)
           visible = Article.visible_to(current_user).where(id: ids).select(:id)

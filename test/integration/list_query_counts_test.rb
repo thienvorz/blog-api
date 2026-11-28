@@ -94,6 +94,18 @@ class ListQueryCountsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # Not a list of records, but its cost must not grow with the number of ids.
+  test "GET /me/article_states" do
+    ids = []
+    add = ->(n) { create_articles(n).each { |article| Bookmark.bookmark!(@viewer, article) && ids << article.id } }
+
+    # The access-token check, then one query for both states (EXISTS subqueries).
+    assert_constant_query_count(2, add: add, listed: -> { json["bookmarked_article_ids"].size }) do
+      get api_v1_me_article_states_path(article_ids: ids.join(",")), headers: @viewer_headers
+    end
+    assert_equal ids.each_slice(2).map(&:first), json["liked_article_ids"]
+  end
+
   test "GET /articles/:id/comments as a guest" do
     article = create_user_with_avatar.articles.create!(title: "Commented", body: "Body of the article.")
     add = ->(n) { n.times { article.comments.create!(user: create_user_with_avatar, body: "A comment.") } }
