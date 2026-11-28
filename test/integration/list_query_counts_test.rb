@@ -38,14 +38,15 @@ class ListQueryCountsTest < ActionDispatch::IntegrationTest
   end
 
   # Public articles with covers; by +author+, or each by a new author with an
-  # avatar. The viewer likes every other one.
+  # avatar. The viewer likes every other one. Returns the articles.
   def create_articles(count, author: nil, title: "Article")
-    count.times do |n|
+    count.times.map do |n|
       article = (author || create_user_with_avatar).articles.create!(
         title: "#{title} #{n}", body: "Body of the article.",
         cover_image: { io: file_fixture("cover.jpg").open, filename: "cover.jpg" }
       )
       Like.like!(@viewer, article) if n.even?
+      article
     end
   end
 
@@ -80,6 +81,16 @@ class ListQueryCountsTest < ActionDispatch::IntegrationTest
     # The articles' author is the profile user (inverse_of): no query.
     assert_constant_query_count(9, add: ->(n) { create_articles(n, author: author) }, listed: method(:listed_articles)) do
       get api_v1_user_path(author.username, per_page: 100), headers: @viewer_headers
+    end
+  end
+
+  test "GET /me/bookmarks" do
+    add = ->(n) { create_articles(n).each { |article| Bookmark.bookmark!(@viewer, article) } }
+
+    # The access-token check, COUNT, articles (bookmarked_at comes with them),
+    # authors, avatar attachments, cover attachments, their blobs, liked_by_me.
+    assert_constant_query_count(8, add: add, listed: method(:listed_articles)) do
+      get api_v1_me_bookmarks_path(per_page: 100), headers: @viewer_headers
     end
   end
 

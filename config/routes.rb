@@ -22,6 +22,8 @@ Rails.application.routes.draw do
       patch "me/password", to: "passwords#update", as: :me_password
       # Which of the given articles the current user has liked (?article_ids=1,2,3).
       get "me/likes", to: "my_likes#index", as: :me_likes
+      # The current user's saved articles, newest saved first (paginated).
+      get "me/bookmarks", to: "my_bookmarks#index", as: :me_bookmarks
 
       # Public profiles, looked up case-insensitively by username.
       get "users/:username", to: "users#show", as: :user

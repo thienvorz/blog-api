@@ -17,6 +17,14 @@ module ArticleSerializer
     articles.map { |article| list_item(article, liked_by_me: liked_ids.include?(article.id)) }
   end
 
+  # The viewer's saved articles (GET /me/bookmarks): list items plus
+  # bookmarked_at, which the query selects alongside each article
+  # (Article.selecting_bookmarked_at), so it costs no query here.
+  def bookmarked_list(articles, viewer)
+    articles = articles.to_a
+    list(articles, viewer).zip(articles).map { |item, article| item.merge(bookmarked_at: article.bookmarked_at) }
+  end
+
   # An article in a list: a short plain-text excerpt instead of the body, to
   # keep list responses small. Use #list to serialize a page.
   def list_item(article, liked_by_me:)

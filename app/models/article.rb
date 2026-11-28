@@ -41,6 +41,24 @@ class Article < ApplicationRecord
     user ? publicly_visible.or(where(user_id: user.id)) : publicly_visible
   }
 
+  # The articles +user+ bookmarked and can still see, most recently saved
+  # first. visible_to hides other authors' articles that became private or
+  # archived (the bookmark rows stay) and keeps all of the user's own. The
+  # unique [user_id, article_id] index means the join never repeats an article.
+  scope :bookmarked_by, ->(user) {
+    visible_to(user)
+      .joins(:bookmarks).where(bookmarks: { user_id: user.id })
+      .order(Bookmark.arel_table[:created_at].desc, Bookmark.arel_table[:id].desc)
+  }
+
+  # Adds the bookmark's created_at as article.bookmarked_at, so the saved list
+  # needs no extra query. Lists the article columns one by one like Rails
+  # does (search_vector stays out). Apply it after counting: COUNT can't take
+  # a multi-column select.
+  scope :selecting_bookmarked_at, -> {
+    select(*column_names.map { |column| arel_table[column] }, Bookmark.arel_table[:created_at].as("bookmarked_at"))
+  }
+
   # Full-text search over the precomputed, GIN-indexed articles.search_vector
   # (title weight A, body B; see db/migrate/*_add_search_vector_to_articles.rb).
   # Every whitespace-separated term must match, as a prefix ("rai" finds
