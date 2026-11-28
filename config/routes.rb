@@ -17,6 +17,13 @@ Rails.application.routes.draw do
         delete "sessions", to: "sessions#destroy_all" # log out everywhere
       end
 
+      # Forgotten password: request an emailed link, then set a new password
+      # with its token. No login needed.
+      scope "password", as: :password do
+        post "forgot", to: "password_resets#create"
+        post "reset", to: "password_resets#update"
+      end
+
       # The current user's own profile.
       resource :me, only: %i[show update], controller: "profiles"
       patch "me/password", to: "passwords#update", as: :me_password

@@ -98,3 +98,6 @@ module ApiTestHelpers
 end
 
 ActionDispatch::IntegrationTest.include(ApiTestHelpers)
+
+# Rate-limit counters (config.x.rate_limit_store) must not leak between tests.
+ActionDispatch::IntegrationTest.setup { Rails.configuration.x.rate_limit_store.clear }
