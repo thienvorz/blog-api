@@ -331,8 +331,8 @@ with **O** require an allowed `Origin` header. Errors always look like
 | DELETE         | `/articles/:id/bookmark`              | yes  | Remove the bookmark. Idempotent. 200 `{ bookmarked: false, bookmarked_at: null }` |
 | GET            | `/me/bookmarks`                       | yes  | Your saved articles, newest saved first. `page`, `per_page`. Items have `excerpt` and `bookmarked_at` |
 | GET            | `/me/article_states?article_ids=1,2,3` | yes | Liked **and** bookmarked among these (max 100 ids). `{ liked_article_ids, bookmarked_article_ids }` |
-| GET            | `/articles/:article_id/comments`      |      |                                                              |
-| POST           | `/articles/:article_id/comments`      | yes  | `comment[body, status, commenter]`; `commenter` is optional and defaults to your username |
+| GET            | `/articles/:article_id/comments`      |      | Top-level comments with their `replies` nested ([comments](#comments-and-replies)) |
+| POST           | `/articles/:article_id/comments`      | yes  | `comment[body, status, commenter, parent_id]`; `commenter` is optional and defaults to your username; `parent_id` makes it a reply |
 | PATCH/PUT      | `/articles/:article_id/comments/:id`  | yes  | The comment's author only. `comment[body]`, nothing else changes. Sets `edited_at` when the text changes; 422 for a deleted comment |
 | DELETE         | `/articles/:article_id/comments/:id`  | yes  | The comment's author or the article's author. A comment with replies stays as a placeholder (`deleted: true`, `body: null`) |
 
@@ -572,6 +572,69 @@ curl.exe -s "$API/me/article_states?article_ids=8,9,12" -H "Authorization: Beare
 # {"liked_article_ids":[9,12],"bookmarked_article_ids":[8]}
 ```
 
+### Comments and replies
+
+Comments have **one level of replies**, as on Facebook or YouTube: a
+top-level comment and, under it, a flat list of replies.
+
+- **`GET /articles/:id/comments`** returns `{ "comments": [...] }`: the
+  top-level comments, oldest first, each with a `replies` array, also oldest
+  first. Only top-level comments in this list carry `replies`; replies never
+  do. The whole tree comes from one query, however many threads there are.
+- **Replying**: `POST /articles/:id/comments` with `comment[parent_id]`.
+  - To a top-level comment: the reply goes under it, with `reply_to: null`.
+  - **To a reply**: the new comment goes under the same top-level comment
+    (its `parent_id` is the top-level comment's id, not the reply's), and
+    `reply_to` is `{ "id", "username" }` of the reply's author, so the
+    frontend can show "@username". `reply_to` becomes `null` if that user is
+    deleted.
+  - The parent must be a comment you can see on that article: a missing,
+    malformed, hidden or other article's `parent_id` is a **404**
+    `{"errors":{"comment":["not found"]}}`. Without `parent_id` (or with
+    `null`) the comment is top-level.
+  - A reply to a private or archived comment takes that status (only the
+    article's author can see, and so reply to, such a comment).
+- **Visibility** is the same as for top-level comments: the article's author
+  sees everything, everyone else only public comments and replies.
+- **Editing**: `PATCH /articles/:id/comments/:id` with `comment[body]`, by
+  the comment's author only (403 for anyone else, the article's author
+  included). Only the body changes. `edited_at` is set when the text really
+  changes, and stays `null` otherwise; use it, not `updated_at`, for an
+  "edited" label. It returns the comment (without `replies`).
+- **Deleting**: `DELETE /articles/:id/comments/:id`, by the comment's author
+  or the article's author (403 for anyone else). Returns 204.
+  - A comment **without replies** is deleted for good.
+  - A comment **with replies** stays as a placeholder so the thread keeps
+    its replies: `deleted: true`, `body: null` (the text is erased, not
+    hidden). It can't be edited or replied to directly (422), but its
+    replies can still be answered. Deleting it again changes nothing.
+  - When the last reply under a placeholder is deleted, the placeholder
+    goes too. A placeholder whose replies you can't see is not listed.
+- **`comments_count`** on articles counts public comments, replies
+  included, and not deleted placeholders.
+- Comment ids in URLs are plain ids (`7`); `7abc`, `07`, `0` and `abc` are a
+  404 `{"errors":{"comment":["not found"]}}`.
+
+```powershell
+# $TOKEN: an access token, see "curl examples (PowerShell)" under Authentication.
+# Form fields avoid PowerShell's quoting of JSON.
+$API = "http://localhost:3000/api/v1"
+
+# Reply to comment 3 on article 8, then reply to that reply (id 4).
+curl.exe -s -X POST "$API/articles/8/comments" -H "Authorization: Bearer $TOKEN" `
+  --data-urlencode "comment[body]=Agreed" -d "comment[parent_id]=3"
+# {"id":4,"parent_id":3,"reply_to":null,...}
+curl.exe -s -X POST "$API/articles/8/comments" -H "Authorization: Bearer $TOKEN" `
+  --data-urlencode "comment[body]=Me too" -d "comment[parent_id]=4"
+# {"id":5,"parent_id":3,"reply_to":{"id":2,"username":"bob"},...}
+
+# Edit your comment, then delete it.
+curl.exe -s -X PATCH "$API/articles/8/comments/5" -H "Authorization: Bearer $TOKEN" `
+  --data-urlencode "comment[body]=Me too, thanks"
+# {"id":5,"body":"Me too, thanks","edited_at":"2026-11-28T10:02:11.120Z",...}
+curl.exe -s -X DELETE "$API/articles/8/comments/5" -H "Authorization: Bearer $TOKEN"   # 204
+```
+
 ### JSON shapes
 
 ```jsonc
@@ -622,10 +685,20 @@ curl.exe -s "$API/me/article_states?article_ids=8,9,12" -H "Authorization: Beare
 // GET /me/article_states?article_ids=8,9,12
 { "liked_article_ids": [ 9, 12 ], "bookmarked_article_ids": [ 8 ] }
 
-// A comment ("author" is null for old comments that predate user links)
-{ "id": 3, "article_id": 8, "commenter": "bob", "body": "...", "status": "public",
+// A comment (POST and PATCH /articles/:id/comments, and each reply in a thread).
+// "author" is null for old comments that predate user links; "parent_id" and
+// "reply_to" are null for top-level comments; "edited_at" is null until the
+// text is edited; a deleted placeholder has "deleted": true and "body": null.
+{ "id": 3, "article_id": 8, "parent_id": null, "commenter": "bob", "body": "...", "status": "public",
   "author": { "id": 2, "username": "bob", "avatar_url": "/rails/active_storage/..." },
+  "reply_to": null, "deleted": false, "edited_at": null,
   "created_at": "...", "updated_at": "..." }
+
+// GET /articles/:id/comments: top-level comments, each with its replies
+{ "comments": [
+  { "id": 3, "parent_id": null, /* ...as above... */ "replies": [
+    { "id": 4, "parent_id": 3, "reply_to": null, /* ... */ },
+    { "id": 5, "parent_id": 3, "reply_to": { "id": 2, "username": "bob" }, /* ... */ } ] } ] }
 ```
 
 `avatar` and `cover_image` are `null` when no image is set, and so is a

@@ -23,6 +23,8 @@
     { "key": "articlePathParam", "value": "" },
     { "key": "coverArticleId", "value": "" },
     { "key": "commentId", "value": "" },
+    { "key": "replyId", "value": "" },
+    { "key": "replyToReplyId", "value": "" },
     { "key": "avatarThumb", "value": "" },
     { "key": "coverCard", "value": "" }
   ],
@@ -536,22 +538,158 @@
           }
         },
         {
+          "name": "Reply to the comment",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('201 Created', () => pm.response.to.have.status(201));",
+              "const body = pm.response.json();",
+              "pm.test('a reply under the comment, answering it directly', () => {",
+              "  pm.expect(body.parent_id).to.eql(Number(pm.collectionVariables.get('commentId')));",
+              "  pm.expect(body.reply_to).to.eql(null);",
+              "  pm.expect(body).to.not.have.property('replies');",
+              "});",
+              "pm.collectionVariables.set('replyId', body.id);"
+            ] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"comment\": {\n    \"body\": \"Thanks for reading!\",\n    \"parent_id\": {{commentId}}\n  }\n}" },
+            "url": "{{baseUrl}}/articles/{{articleId}}/comments"
+          }
+        },
+        {
+          "name": "Reply to the reply (joins the thread)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('201 Created', () => pm.response.to.have.status(201));",
+              "const body = pm.response.json();",
+              "pm.test('parent is the top-level comment, reply_to names the answered user', () => {",
+              "  pm.expect(body.parent_id).to.eql(Number(pm.collectionVariables.get('commentId')));",
+              "  pm.expect(body.reply_to.username).to.eql(pm.collectionVariables.get('username'));",
+              "});",
+              "pm.collectionVariables.set('replyToReplyId', body.id);"
+            ] } }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"comment\": {\n    \"body\": \"Replying to myself, in the same thread.\",\n    \"parent_id\": {{replyId}}\n  }\n}" },
+            "url": "{{baseUrl}}/articles/{{articleId}}/comments"
+          }
+        },
+        {
+          "name": "Edit the reply",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('new body and edited_at set', () => {",
+              "  pm.expect(body.body).to.eql('Thanks for reading! (edited)');",
+              "  pm.expect(body.edited_at).to.be.a('string');",
+              "});"
+            ] } }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"comment\": {\n    \"body\": \"Thanks for reading! (edited)\"\n  }\n}" },
+            "url": "{{baseUrl}}/articles/{{articleId}}/comments/{{replyId}}"
+          }
+        },
+        {
           "name": "List comments",
           "event": [
             { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test('200 OK', () => pm.response.to.have.status(200));"
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const thread = pm.response.json().comments.find((c) => c.id === Number(pm.collectionVariables.get('commentId')));",
+              "pm.test('the comment has both replies nested, oldest first', () => {",
+              "  pm.expect(thread.replies.map((r) => r.id)).to.eql([",
+              "    Number(pm.collectionVariables.get('replyId')), Number(pm.collectionVariables.get('replyToReplyId'))",
+              "  ]);",
+              "  pm.expect(thread.replies[0].edited_at).to.be.a('string');",
+              "});"
             ] } }
           ],
           "request": { "method": "GET", "url": "{{baseUrl}}/articles/{{articleId}}/comments" }
         },
         {
-          "name": "Delete comment",
+          "name": "Delete the comment - has replies, stays as a placeholder",
           "event": [
             { "listen": "test", "script": { "type": "text/javascript", "exec": [
               "pm.test('204 No Content', () => pm.response.to.have.status(204));"
             ] } }
           ],
           "request": { "method": "DELETE", "url": "{{baseUrl}}/articles/{{articleId}}/comments/{{commentId}}" }
+        },
+        {
+          "name": "List comments - deleted placeholder",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const thread = pm.response.json().comments.find((c) => c.id === Number(pm.collectionVariables.get('commentId')));",
+              "pm.test('deleted, no body, replies kept', () => {",
+              "  pm.expect(thread.deleted).to.eql(true);",
+              "  pm.expect(thread.body).to.eql(null);",
+              "  pm.expect(thread.replies).to.have.lengthOf(2);",
+              "});"
+            ] } }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/articles/{{articleId}}/comments" }
+        },
+        {
+          "name": "Edit the deleted placeholder (422)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('422 Unprocessable Content', () => pm.response.to.have.status(422));",
+              "pm.test('base error', () => pm.expect(pm.response.json().errors.base).to.eql([\"A deleted comment can't be edited\"]));"
+            ] } }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"comment\": {\n    \"body\": \"Back again\"\n  }\n}" },
+            "url": "{{baseUrl}}/articles/{{articleId}}/comments/{{commentId}}"
+          }
+        },
+        {
+          "name": "Delete comment with a malformed id (404)",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('404 Not Found', () => pm.response.to.have.status(404));",
+              "pm.test('comment not found', () => pm.expect(pm.response.json().errors.comment).to.eql(['not found']));"
+            ] } }
+          ],
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/articles/{{articleId}}/comments/{{replyId}}abc" }
+        },
+        {
+          "name": "Delete the reply to the reply",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('204 No Content', () => pm.response.to.have.status(204));"
+            ] } }
+          ],
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/articles/{{articleId}}/comments/{{replyToReplyId}}" }
+        },
+        {
+          "name": "Delete the last reply - the placeholder goes too",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('204 No Content', () => pm.response.to.have.status(204));"
+            ] } }
+          ],
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/articles/{{articleId}}/comments/{{replyId}}" }
+        },
+        {
+          "name": "List comments - the thread is gone",
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const ids = pm.response.json().comments.map((c) => c.id);",
+              "pm.test('no trace of the thread', () => pm.expect(ids).to.not.include(Number(pm.collectionVariables.get('commentId'))));"
+            ] } }
+          ],
+          "request": { "method": "GET", "url": "{{baseUrl}}/articles/{{articleId}}/comments" }
         }
       ]
     },
