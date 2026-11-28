@@ -45,7 +45,8 @@ COMMENTS = [
 ActiveRecord::Base.transaction do
   users = USERS.to_h do |email, username|
     user = User.find_or_initialize_by(email: email)
-    user.update!(username: username, password: DEMO_PASSWORD, password_confirmation: DEMO_PASSWORD)
+    user.update!(username: username, password: DEMO_PASSWORD, password_confirmation: DEMO_PASSWORD,
+                 email_verified_at: user.email_verified_at || Time.current)
     [ email, user ]
   end
 

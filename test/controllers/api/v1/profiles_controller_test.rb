@@ -13,7 +13,8 @@ class Api::V1::ProfilesControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :ok
     assert_equal(
-      { "id" => @alice.id, "username" => "alice", "email" => "alice@example.com", "avatar" => nil },
+      { "id" => @alice.id, "username" => "alice", "email" => "alice@example.com",
+        "email_verified_at" => "2026-01-01T00:00:00.000Z", "avatar" => nil },
       json.except("created_at")
     )
   end
@@ -31,6 +32,25 @@ class Api::V1::ProfilesControllerTest < ActionDispatch::IntegrationTest
     assert_response :ok
     assert_equal [ "Alice_2", "new@example.com" ], json.values_at("username", "email")
     assert_equal [ "Alice_2", "new@example.com" ], @alice.reload.values_at(:username, :email)
+    # The new address is not verified yet.
+    assert_nil json["email_verified_at"]
+    assert_nil @alice.email_verified_at
+  end
+
+  test "update keeps the verification when the email stays the same" do
+    patch api_v1_me_path, params: { user: { username: "Alice_2", email: "ALICE@example.com" } }, headers: auth_headers(@alice), as: :json
+
+    assert_response :ok
+    assert_equal "2026-01-01T00:00:00.000Z", json["email_verified_at"]
+  end
+
+  test "email_verified_at can't be set through the profile" do
+    user = users(:unverified)
+
+    patch api_v1_me_path, params: { user: { username: "verified_now", email_verified_at: Time.current } }, headers: auth_headers(user), as: :json
+
+    assert_response :ok
+    assert_nil user.reload.email_verified_at
   end
 
   test "update accepts unwrapped JSON attributes" do

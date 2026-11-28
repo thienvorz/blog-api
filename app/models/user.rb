@@ -3,7 +3,28 @@ class User < ApplicationRecord
 
   USERNAME_FORMAT = /\A[A-Za-z0-9_]+\z/
 
-  has_secure_password
+  PASSWORD_RESET_TOKEN_TTL = 15.minutes
+  EMAIL_VERIFICATION_TOKEN_TTL = 24.hours
+
+  # reset_token: false, because Rails' own :password_reset token covers only
+  # the password; ours (below) is also tied to the email.
+  has_secure_password reset_token: false
+
+  # Signed tokens (generates_token_for): stateless, nothing stored. A token is
+  # valid until it expires and while the values in its block are unchanged.
+  #
+  # Password reset: any password change (a reset included) changes the salt,
+  # so a token works once, and an email change also invalidates it (the link
+  # went to the old address).
+  generates_token_for :password_reset, expires_in: PASSWORD_RESET_TOKEN_TTL do
+    [ password_salt.last(10), email ]
+  end
+
+  # Email verification: tied to the address it was sent to, and single-use
+  # because verifying flips email_verified?.
+  generates_token_for :email_verification, expires_in: EMAIL_VERIFICATION_TOKEN_TTL do
+    [ email, email_verified? ]
+  end
 
   has_many :articles, dependent: :destroy
   has_many :comments, dependent: :nullify
@@ -22,6 +43,8 @@ class User < ApplicationRecord
   }
 
   normalizes :email, with: ->(email) { email.strip.downcase }
+  # A new address hasn't been verified, whatever the old one was.
+  before_save :clear_email_verification, if: :clears_email_verification?
   # Case is kept for display; uniqueness ignores it (unique index on lower(username)).
   normalizes :username, with: ->(username) { username.strip }
 
@@ -39,6 +62,16 @@ class User < ApplicationRecord
     find_by!("lower(username) = ?", username.to_s.downcase)
   end
 
+  def email_verified?
+    email_verified_at.present?
+  end
+
+  # Marks the current email as verified. A no-op when it already is, so the
+  # first verification time is kept.
+  def verify_email!
+    update!(email_verified_at: Time.current) unless email_verified?
+  end
+
   # Signs the user out everywhere: every access token fails at once (its `ver`
   # claim no longer matches) and every refresh token is revoked. Used by
   # "log out everywhere" and after a password change.
@@ -50,6 +83,16 @@ class User < ApplicationRecord
   end
 
   private
+    # Only for an existing user whose email changes, and not when the same
+    # save sets email_verified_at itself.
+    def clears_email_verification?
+      persisted? && will_save_change_to_email? && !will_save_change_to_email_verified_at?
+    end
+
+    def clear_email_verification
+      self.email_verified_at = nil
+    end
+
     # One UPDATE for every article the user liked, instead of loading and
     # destroying each like (one SELECT plus a DELETE and an UPDATE per like).
     def uncount_likes

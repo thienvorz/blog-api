@@ -65,9 +65,10 @@ class Api::V1::AuthTest < ActionDispatch::IntegrationTest
     assert_response :created
     user = User.find_by!(email: "new@example.com")
     assert_session_response(user)
-    assert_equal %w[avatar created_at email id username], json["user"].keys.sort
+    assert_equal %w[avatar created_at email email_verified_at id username], json["user"].keys.sort
     assert_equal "New_User1", json.dig("user", "username")
     assert_nil json.dig("user", "avatar")
+    assert_nil json.dig("user", "email_verified_at")
 
     # The refresh token is stored only as a digest.
     assert_nil RefreshToken.find_by(token_digest: refresh_cookie)

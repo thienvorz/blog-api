@@ -1,9 +1,11 @@
 module UserSerializer
   module_function
 
-  # The current user's own profile (signup, login, /me). Includes the email.
+  # The current user's own profile (signup, login, /me). Includes the email
+  # and when it was verified (null = not yet).
   def call(user)
-    { id: user.id, username: user.username, email: user.email, avatar: avatar(user), created_at: user.created_at }
+    { id: user.id, username: user.username, email: user.email, email_verified_at: user.email_verified_at,
+      avatar: avatar(user), created_at: user.created_at }
   end
 
   # Public profile (/users/:username). Never includes the email.

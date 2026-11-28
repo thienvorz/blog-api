@@ -1,9 +1,18 @@
 alice:
   username: alice
   email: alice@example.com
+  email_verified_at: 2026-01-01 00:00:00
   password_digest: <%= BCrypt::Password.create("password123", cost: BCrypt::Engine::MIN_COST) %>
 
 bob:
   username: Bob_Builder
   email: bob@example.com
+  email_verified_at: 2026-01-01 00:00:00
+  password_digest: <%= BCrypt::Password.create("password123", cost: BCrypt::Engine::MIN_COST) %>
+
+# Signed up but hasn't verified the email yet: can log in and read, but not
+# create articles or comments.
+unverified:
+  username: unverified
+  email: unverified@example.com
   password_digest: <%= BCrypt::Password.create("password123", cost: BCrypt::Engine::MIN_COST) %>
