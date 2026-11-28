@@ -54,6 +54,23 @@ class MailSettingsTest < ActiveSupport::TestCase
     end
   end
 
+  test "MAIL_FROM must be one address the Mail gem can parse" do
+    [ "Blog <no-reply@example.com>", "no-reply@example.com", " Blog <no-reply@example.com> ",
+      "Blog của Thiện <no-reply@example.com>", "\"Blog, Inc.\" <no-reply@example.com>",
+      "Thien's Blog <no-reply@example.com>", "Blog <no-reply@localhost>" ].each do |from|
+      assert MailSettings.valid_from?(from), from
+    end
+
+    # Unparseable (Mail keeps them as plain text with no address), no
+    # address, or more than one address.
+    [ "Blog no-reply@example.com", "Blog <no-reply@example.com", "Blog + no-reply@example.com",
+      "Blog: <no-reply@example.com>", "Blog", "Blog <>", "Blog <no-reply>",
+      "Blog, Inc. <no-reply@example.com>", "a@example.com, b@example.com" ].each do |from|
+      assert_not MailSettings.valid_from?(from), from
+      assert_match "MAIL_FROM must be one email address", problems(from: from).sole
+    end
+  end
+
   test "test environment defaults point at the local frontend" do
     mail = Rails.configuration.x.mail
 

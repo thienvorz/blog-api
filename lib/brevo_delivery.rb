@@ -62,6 +62,8 @@ class BrevoDelivery
     def contacts(mail, header)
       field = mail[header]
       return [] unless field
+      # Mail keeps a value it can't parse as addresses as plain text.
+      raise Error, "the #{header} header is not a valid email address (check MAIL_FROM for :from)" unless field.field.respond_to?(:addrs)
 
       field.addrs.map { |address| { email: address.address, name: address.display_name.presence }.compact }
     end

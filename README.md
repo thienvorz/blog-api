@@ -403,7 +403,7 @@ production logs at `info` (only "Delivered mail ..."), so don't run it at
 | Variable               | Development / test default      | Production                                    |
 | ---------------------- | ------------------------------- | --------------------------------------------- |
 | `APP_URL`              | `http://localhost:5173`         | **Required**. The frontend's URL, e.g. `https://blog.example.com` (no path) |
-| `MAIL_FROM`            | `Blog <no-reply@localhost>`     | **Required**. An address of a domain verified with the provider |
+| `MAIL_FROM`            | `Blog <no-reply@localhost>`     | **Required**. An address of a domain verified with the provider, as `Name <address>` or just `address` (checked at boot) |
 | `MAIL_DELIVERY_METHOD` | (letter_opener / test)          | **Required**. The provider's Action Mailer delivery method |
 
 Settings: `config/initializers/mail.rb` (`config.x.mail`). Production

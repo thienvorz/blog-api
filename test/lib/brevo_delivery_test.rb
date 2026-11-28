@@ -93,6 +93,21 @@ class BrevoDeliveryTest < ActiveSupport::TestCase
     assert_raises(BrevoDelivery::Error) { brevo.deliver!(reset_email) }
   end
 
+  test "a From that isn't an email address raises a clear error, not NoMethodError" do
+    mail = Mail.new do
+      from "Blog no-reply@blog.example.com"
+      to "alice@example.com"
+      subject "Hi"
+      body "Plain only"
+    end
+    brevo = delivery
+
+    error = assert_raises(BrevoDelivery::Error) { brevo.deliver!(mail) }
+
+    assert_match "the from header is not a valid email address", error.message
+    assert_empty brevo.requests
+  end
+
   test "refuses to send without an API key" do
     brevo = delivery(api_key: nil)
 
