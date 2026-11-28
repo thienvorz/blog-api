@@ -290,6 +290,38 @@ class CommentTest < ActiveSupport::TestCase
     assert_equal 0, comments_count
   end
 
+  # --- edit ---------------------------------------------------------------------
+
+  test "edit sets edited_at only when the body changes" do
+    comment = comments(:public_on_alice)
+
+    assert comment.edit("Nice post!") # the same text
+    assert_nil comment.reload.edited_at
+
+    assert comment.edit("Nice post, thanks!")
+    assert_not_nil comment.reload.edited_at
+    assert_equal "Nice post, thanks!", comment.body
+  end
+
+  # A stale record of a comment that was soft-deleted meanwhile: the lock
+  # re-reads the row, so the edit fails instead of writing text back.
+  test "edit of a comment deleted meanwhile fails and leaves the placeholder empty" do
+    stale = Comment.find(comments(:public_on_alice).id)
+    reply_to(comments(:public_on_alice))
+    comments(:public_on_alice).soft_delete!
+
+    assert_not stale.edit("Back again.")
+    assert_equal [ "A deleted comment can't be edited" ], stale.errors[:base]
+    assert_nil Comment.find(stale.id).body
+  end
+
+  test "a soft delete does not set edited_at" do
+    comment = comments(:public_on_alice)
+    comment.soft_delete!
+
+    assert_nil comment.reload.edited_at
+  end
+
   # --- find_by_param! -----------------------------------------------------------
 
   test "find_by_param! finds a comment by its id" do

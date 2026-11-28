@@ -32,7 +32,7 @@ Rails.application.routes.draw do
       get "users/:username", to: "users#show", as: :user
 
       resources :articles, only: %i[index show create update destroy] do
-        resources :comments, only: %i[index create destroy]
+        resources :comments, only: %i[index create update destroy]
         # Singular: each user has at most one like per article, so the URL
         # needs no like id. POST likes, DELETE unlikes; both are idempotent.
         resource :like, only: %i[create destroy]

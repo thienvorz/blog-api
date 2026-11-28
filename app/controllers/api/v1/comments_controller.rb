@@ -1,7 +1,7 @@
 module Api
   module V1
     class CommentsController < ApplicationController
-      before_action :authenticate_user!, only: %i[create destroy]
+      before_action :authenticate_user!, only: %i[create update destroy]
       before_action :set_article
 
       # GET /api/v1/articles/:article_id/comments
@@ -39,6 +39,21 @@ module Api
 
         if comment.save
           render json: CommentSerializer.call(comment), status: :created
+        else
+          render_validation_errors(comment)
+        end
+      end
+
+      # PATCH/PUT /api/v1/articles/:article_id/comments/:id
+      # By the comment's author only. Changes the body and nothing else
+      # (status, parent_id and commenter are ignored); sets edited_at when the
+      # text changes. A deleted placeholder is a 422.
+      def update
+        comment = @article.comments.find_by_param!(params[:id])
+        forbid!("Only the comment's author can edit it") unless comment.authored_by?(current_user)
+
+        if comment.edit(params.require(:comment).permit(:body)[:body])
+          render json: CommentSerializer.call(comment)
         else
           render_validation_errors(comment)
         end

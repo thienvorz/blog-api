@@ -313,6 +313,139 @@ class Api::V1::CommentsControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ "has been deleted" ], json.dig("errors", "parent")
   end
 
+  # --- PATCH /api/v1/articles/:article_id/comments/:id -----------------------
+
+  def patch_comment(comment, attrs, user: @bob, article: @article)
+    patch api_v1_article_comment_path(article, comment), params: { comment: attrs }, headers: auth_headers(user), as: :json
+  end
+
+  test "update by the comment's author changes the body and sets edited_at" do
+    comment = @article.comments.create!(user: @bob, body: "Frist!")
+
+    freeze_time do
+      patch_comment(comment, { body: "First!" })
+
+      assert_response :ok
+      assert_equal COMMENT_KEYS, json.keys.sort
+      assert_equal "First!", json["body"]
+      assert_equal Time.current.as_json, json["edited_at"]
+      assert_equal Time.current, comment.reload.edited_at
+    end
+    assert_equal "First!", comment.body
+
+    get api_v1_article_comments_path(@article), as: :json
+    edited = json["comments"].find { |thread| thread["id"] == comment.id }
+    assert_equal comment.edited_at.as_json, edited["edited_at"]
+  end
+
+  test "update with the same body doesn't set edited_at" do
+    comment = @article.comments.create!(user: @bob, body: "Unchanged.")
+
+    patch_comment(comment, { body: "Unchanged." })
+
+    assert_response :ok
+    assert_nil json["edited_at"]
+    assert_nil comment.reload.edited_at
+  end
+
+  test "update changes only the body" do
+    comment = @article.comments.create!(user: @bob, body: "Original.")
+    other = @article.comments.create!(user: @bob, body: "Other.")
+
+    patch_comment(comment, { body: "Edited.", status: "private", parent_id: other.id, commenter: "Someone", user_id: @alice.id })
+
+    assert_response :ok
+    comment.reload
+    assert_equal [ "Edited.", "public", nil, "Bob_Builder", @bob ], [ comment.body, comment.status, comment.parent_id, comment.commenter, comment.user ]
+    assert_equal 3, @article.reload.comments_count
+  end
+
+  test "a reply can be edited and stays in its thread" do
+    top = comments(:public_on_alice)
+    reply = reply_to(reply_to(top, user: @alice), user: @bob)
+
+    patch_comment(reply, { body: "Edited reply." })
+
+    assert_response :ok
+    assert_equal top.id, json["parent_id"]
+    assert_equal({ "id" => @alice.id, "username" => @alice.username }, json["reply_to"])
+  end
+
+  test "only the comment's author may edit it, not the article's author" do
+    comment = @article.comments.create!(user: @bob, body: "Bob's.")
+
+    patch_comment(comment, { body: "Alice was here." }, user: @alice)
+
+    assert_response :forbidden
+    assert_equal [ "Only the comment's author can edit it" ], json.dig("errors", "base")
+    assert_equal "Bob's.", comment.reload.body
+
+    # A legacy comment has no author, so nobody may edit it.
+    patch_comment(comments(:public_on_alice), { body: "Mine now." }, user: @alice)
+    assert_response :forbidden
+  end
+
+  test "update requires authentication" do
+    comment = @article.comments.create!(user: @bob, body: "Bob's.")
+
+    patch api_v1_article_comment_path(@article, comment), params: { comment: { body: "Anon." } }, as: :json
+
+    assert_unauthorized
+  end
+
+  test "update returns 422 for a blank or missing body" do
+    comment = @article.comments.create!(user: @bob, body: "Bob's.")
+
+    [ { body: "" }, { body: nil }, { other: "x" } ].each do |attrs|
+      patch_comment(comment, attrs)
+
+      assert_response :unprocessable_content, attrs.inspect
+      assert_equal [ "can't be blank" ], json.dig("errors", "body"), attrs.inspect
+    end
+    assert_equal "Bob's.", comment.reload.body
+    assert_nil comment.edited_at
+  end
+
+  test "update returns 400 when the comment param is missing" do
+    comment = @article.comments.create!(user: @bob, body: "Bob's.")
+
+    # Not { body: "x" }: JSON params wrapping would turn it into comment[body].
+    patch api_v1_article_comment_path(@article, comment), params: { unrelated: "x" }, headers: auth_headers(@bob), as: :json
+
+    assert_response :bad_request
+    assert_equal [ "is missing" ], json.dig("errors", "comment")
+  end
+
+  test "update returns 422 for a deleted placeholder" do
+    top = @article.comments.create!(user: @bob, body: "Soon gone.")
+    reply_to(top, user: @alice)
+    top.soft_delete!
+
+    patch_comment(top, { body: "Back again." })
+
+    assert_response :unprocessable_content
+    assert_equal [ "A deleted comment can't be edited" ], json.dig("errors", "base")
+    assert_nil top.reload.body
+  end
+
+  test "update returns 404 for a malformed id, another article's comment or a hidden article" do
+    comment = @article.comments.create!(user: @bob, body: "Bob's.")
+
+    [ "#{comment.id}abc", "0#{comment.id}", "0", "abc" ].each do |id|
+      patch_comment(id, { body: "x" })
+      assert_response :not_found, id
+      assert_equal [ "not found" ], json.dig("errors", "comment"), id
+    end
+
+    patch_comment(comment, { body: "x" }, article: articles(:bob_public))
+    assert_response :not_found
+
+    private_comment = articles(:alice_private).comments.create!(user: @bob, body: "On a private article.")
+    patch_comment(private_comment, { body: "x" }, article: articles(:alice_private))
+    assert_response :not_found
+    assert_equal [ "not found" ], json.dig("errors", "article")
+  end
+
   # --- DELETE /api/v1/articles/:article_id/comments/:id ----------------------
 
   test "destroy by the article's author returns 204" do

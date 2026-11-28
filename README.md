@@ -333,6 +333,7 @@ with **O** require an allowed `Origin` header. Errors always look like
 | GET            | `/me/article_states?article_ids=1,2,3` | yes | Liked **and** bookmarked among these (max 100 ids). `{ liked_article_ids, bookmarked_article_ids }` |
 | GET            | `/articles/:article_id/comments`      |      |                                                              |
 | POST           | `/articles/:article_id/comments`      | yes  | `comment[body, status, commenter]`; `commenter` is optional and defaults to your username |
+| PATCH/PUT      | `/articles/:article_id/comments/:id`  | yes  | The comment's author only. `comment[body]`, nothing else changes. Sets `edited_at` when the text changes; 422 for a deleted comment |
 | DELETE         | `/articles/:article_id/comments/:id`  | yes  | The comment's author or the article's author. A comment with replies stays as a placeholder (`deleted: true`, `body: null`) |
 
 Every article `:id` / `:article_id` above accepts the plain id (`5`) or the

@@ -62,6 +62,25 @@ class Comment < ApplicationRecord
     user.present? && user_id == user.id
   end
 
+  # The author's edit (PATCH .../comments/:id): only the body changes, and
+  # edited_at moves only when the text really does. A deleted placeholder
+  # can't be edited (its text is gone; an edit would bring text back). Runs
+  # under a row lock and re-reads the row, so an edit racing a soft delete
+  # can't write a body onto the placeholder. Returns whether it saved; see
+  # errors otherwise.
+  def edit(new_body)
+    with_lock do
+      if deleted?
+        errors.add(:base, "A deleted comment can't be edited")
+        next false
+      end
+
+      self.body = new_body
+      self.edited_at = Time.current if will_save_change_to_body?
+      save
+    end
+  end
+
   # Deletes the comment the way the API does (DELETE .../comments/:id):
   # - with replies: soft delete (see #soft_delete!), the replies stay;
   # - without: a hard delete, and when it was the last reply of a deleted
