@@ -88,10 +88,11 @@ Tests run in parallel only where `fork` exists (each worker gets its own `blog_t
 - **`likes_count`** is Rails' `belongs_to :article, counter_cache: true`. It is atomic (`SET likes_count = likes_count + 1`) and runs in the same transaction as the like.
 - Rails counter caches are **skipped by `delete_all`, `update_all`, `insert_all` and raw SQL**. Any code that removes likes in bulk must fix the counter itself. `User` deletes its likes with `has_many :likes, dependent: :delete_all` and first decrements the affected articles in one `update_all` (`before_destroy :uncount_likes, prepend: true`).
 - `Article` has `has_many :likes` with no `dependent:` on purpose: the FK cascade deletes them along with the article row, which saves a wasted counter UPDATE.
-- **`comments_count` counts public comments only** (what everybody sees; the author also sees the public count). Rails' `counter_cache` can't express that, so `Comment` maintains it with `Article.update_counters`:
-  - `after_create`: increment if the comment is public.
-  - `after_update`: when `status` or `article_id` changes, move the count.
-  - An override of the private `destroy_row`: decrement only if a row was really deleted (a double destroy is a no-op), the comment was public, and it isn't being destroyed by its article's `dependent: :destroy`.
+- **`comments_count` counts public, not soft-deleted comments, replies included** (what everybody sees; the author also sees the public count). `Comment.counted` is that set. Rails' `counter_cache` can't express it, so `Comment` maintains it with `Article.update_counters`:
+  - `after_create`: increment if the comment is counted.
+  - `after_update`: when `status`, `deleted_at` or `article_id` changes, move the count. `Comment#soft_delete!` (row lock, a no-op when already deleted) goes through this, so concurrent soft deletes decrement once.
+  - An override of the private `destroy_row`: decrement only if a row was really deleted (a double destroy is a no-op), the comment was counted (a soft-deleted placeholder isn't), and it isn't being destroyed by its article's `dependent: :destroy`.
+  - The `parent_id` FK cascades without callbacks, so never hard-delete a comment that has replies: soft-delete it.
 - **Fixtures skip callbacks**, so `test/fixtures/articles.yml` sets both counters by hand. `ArticleTest` "fixture counter caches match the rows" fails if they drift.
 
 **N+1 queries (rule): list endpoints must not have N+1 queries, and `test/integration/list_query_counts_test.rb` must pass.**

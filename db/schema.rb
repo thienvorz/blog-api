@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_28_120001) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_28_160001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "unaccent"
@@ -86,7 +86,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_120001) do
     t.datetime "updated_at", null: false
     t.string "status", default: "public", null: false
     t.bigint "user_id"
+    t.bigint "parent_id"
+    t.bigint "reply_to_user_id"
+    t.datetime "edited_at"
+    t.datetime "deleted_at"
     t.index ["article_id"], name: "index_comments_on_article_id"
+    t.index ["parent_id"], name: "index_comments_on_parent_id"
+    t.index ["reply_to_user_id"], name: "index_comments_on_reply_to_user_id"
     t.index ["user_id"], name: "index_comments_on_user_id"
   end
 
@@ -132,6 +138,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_28_120001) do
   add_foreign_key "bookmarks", "articles", on_delete: :cascade
   add_foreign_key "bookmarks", "users", on_delete: :cascade
   add_foreign_key "comments", "articles"
+  add_foreign_key "comments", "comments", column: "parent_id", on_delete: :cascade
+  add_foreign_key "comments", "users", column: "reply_to_user_id", on_delete: :nullify
   add_foreign_key "comments", "users", on_delete: :nullify
   add_foreign_key "likes", "articles", on_delete: :cascade
   add_foreign_key "likes", "users", on_delete: :cascade

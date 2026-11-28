@@ -6,7 +6,7 @@ class ArticleTest < ActiveSupport::TestCase
   test "fixture counter caches match the rows" do
     Article.find_each do |article|
       assert_equal Like.where(article: article).count, article.likes_count, "likes_count of #{article.title}"
-      assert_equal Comment.publicly_visible.where(article: article).count, article.comments_count, "comments_count of #{article.title}"
+      assert_equal Comment.counted.where(article: article).count, article.comments_count, "comments_count of #{article.title}"
     end
   end
 
