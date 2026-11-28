@@ -2,7 +2,7 @@
 
 API-only Rails 8.1 app (Ruby 4.0) serving a JSON blog API under `/api/v1`:
 users, JWT access tokens with rotating refresh tokens, articles written in
-Markdown, and nested comments.
+Markdown, likes, private bookmarks ("saved articles"), and nested comments.
 
 The database is **PostgreSQL 17, running in Docker** (see `docker-compose.yml`).
 Only the database runs in a container; Rails runs directly on your machine.
@@ -327,6 +327,10 @@ with **O** require an allowed `Origin` header. Errors always look like
 | POST           | `/articles/:id/like`                  | yes  | Like ([likes](#likes)). Idempotent. 200 `{ liked: true, likes_count }` |
 | DELETE         | `/articles/:id/like`                  | yes  | Unlike. Idempotent. 200 `{ liked: false, likes_count }`      |
 | GET            | `/me/likes?article_ids=1,2,3`         | yes  | Which of these articles you have liked (max 100 ids). `{ liked_article_ids }` |
+| POST           | `/articles/:id/bookmark`              | yes  | Save for later ([bookmarks](#bookmarks)). Idempotent. 200 `{ bookmarked: true, bookmarked_at }` |
+| DELETE         | `/articles/:id/bookmark`              | yes  | Remove the bookmark. Idempotent. 200 `{ bookmarked: false, bookmarked_at: null }` |
+| GET            | `/me/bookmarks`                       | yes  | Your saved articles, newest saved first. `page`, `per_page`. Items have `excerpt` and `bookmarked_at` |
+| GET            | `/me/article_states?article_ids=1,2,3` | yes | Liked **and** bookmarked among these (max 100 ids). `{ liked_article_ids, bookmarked_article_ids }` |
 | GET            | `/articles/:article_id/comments`      |      |                                                              |
 | POST           | `/articles/:article_id/comments`      | yes  | `comment[body, status, commenter]`; `commenter` is optional and defaults to your username |
 | DELETE         | `/articles/:article_id/comments/:id`  | yes  | Article's author only                                        |
@@ -488,6 +492,9 @@ Each signed-in user can like an article once.
     response is 400. More than **100** distinct ids is also 400 with
     `{"errors":{"article_ids":["must contain at most 100 ids"]}}`.
     `article_ids=` (empty) returns `[]`.
+  - To get the bookmarked state as well, use
+    [`GET /me/article_states`](#bookmarks) instead: same parameter and rules,
+    both answers in one request.
 - When a user or an article is deleted, its likes are deleted too.
 
 ```powershell
@@ -512,6 +519,53 @@ curl.exe -s "$API/articles/8" -H "Authorization: Bearer $TOKEN" |
 
 # Without a token: 401. A private article of someone else: 404.
 curl.exe -s -o NUL -w "%{http_code}`n" -X POST "$API/articles/8/like"
+```
+
+### Bookmarks
+
+Signed-in users can save articles for later and list them again.
+Bookmarks are **private**: there is no count, other users never see them,
+and article responses don't mention them.
+
+- **`POST` and `DELETE /articles/:id/bookmark` are idempotent**, like likes.
+  Both return 200 with `{ "bookmarked": true|false, "bookmarked_at": "..."|null }`.
+  `bookmarked_at` is when you first saved the article: saving it again keeps
+  that time, so the article doesn't move to the top of your list.
+- Both need a login (401 without one), and you can bookmark only articles you
+  can see, so any other id gives **404**. That includes your own private and
+  archived articles.
+- **`GET /me/bookmarks?page=1&per_page=10`** lists your saved articles, most
+  recently saved first, as `{ "articles": [...], "meta": {...} }`. Each item
+  is the usual list item (`excerpt`, `liked_by_me`, counts, ...) plus
+  `bookmarked_at`. Pagination works as for `GET /articles`.
+- **When the author makes an article private or archived**, it disappears from
+  other users' saved lists (and from `total_count`), but the bookmark is kept:
+  it comes back if the article is made public again. Until then, removing it
+  gives 404, like any request for an article you can't see. Your own articles
+  always stay in your list, private and archived ones included.
+- **`GET /me/article_states?article_ids=1,2,3`** returns which of the given
+  articles you have liked and which you have bookmarked, for example to fill
+  in the icons on a page rendered as a guest:
+  `{ "liked_article_ids": [...], "bookmarked_article_ids": [...] }`. The
+  parameter, the limit of 100 ids, the 400 errors and the rules (request
+  order, no duplicates, unknown and hidden articles silently left out) are
+  the same as for [`/me/likes`](#likes), which keeps working.
+- When a user or an article is deleted, its bookmarks are deleted too.
+
+```powershell
+# Save article 8 (twice is fine: the time stays the same) and remove it.
+curl.exe -s -X POST "$API/articles/8/bookmark" -H "Authorization: Bearer $TOKEN"
+# {"bookmarked":true,"bookmarked_at":"2026-11-28T09:15:02.481Z"}
+curl.exe -s -X DELETE "$API/articles/8/bookmark" -H "Authorization: Bearer $TOKEN"
+# {"bookmarked":false,"bookmarked_at":null}
+
+# My saved articles.
+curl.exe -s "$API/me/bookmarks?per_page=5" -H "Authorization: Bearer $TOKEN" |
+  ConvertFrom-Json | Select-Object -ExpandProperty articles | Select-Object id, title, bookmarked_at
+
+# Liked and bookmarked state of a page of articles, in one request.
+curl.exe -s "$API/me/article_states?article_ids=8,9,12" -H "Authorization: Bearer $TOKEN"
+# {"liked_article_ids":[9,12],"bookmarked_article_ids":[8]}
 ```
 
 ### JSON shapes
@@ -552,6 +606,17 @@ curl.exe -s -o NUL -w "%{http_code}`n" -X POST "$API/articles/8/like"
 
 // GET /me/likes?article_ids=8,9,12
 { "liked_article_ids": [ 9, 12 ] }
+
+// POST and DELETE /articles/:id/bookmark
+{ "bookmarked": true, "bookmarked_at": "..." }
+{ "bookmarked": false, "bookmarked_at": null }
+
+// GET /me/bookmarks: list items plus "bookmarked_at", most recently saved first
+{ "articles": [ { "id": 8, "title": "...", "excerpt": "...", /* as in GET /articles */ "bookmarked_at": "..." } ],
+  "meta": { "page": 1, "per_page": 10, "total_count": 1, "total_pages": 1 } }
+
+// GET /me/article_states?article_ids=8,9,12
+{ "liked_article_ids": [ 9, 12 ], "bookmarked_article_ids": [ 8 ] }
 
 // A comment ("author" is null for old comments that predate user links)
 { "id": 3, "article_id": 8, "commenter": "bob", "body": "...", "status": "public",
