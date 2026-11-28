@@ -215,6 +215,20 @@ class UserTest < ActiveSupport::TestCase
     assert_nil User.find_by_token_for(:email_verification, user.generate_token_for(:password_reset))
   end
 
+  test "token payloads reveal only the user id, not the email or the password salt" do
+    alice = users(:alice)
+
+    [ :password_reset, :email_verification ].each do |purpose|
+      token = alice.generate_token_for(purpose)
+      # Signed, not encrypted: the part before "--" is the readable payload.
+      payload = Base64.urlsafe_decode64(token.split("--").first.tr("+/", "-_").then { |s| s + "=" * (-s.size % 4) })
+
+      assert_includes payload, alice.id.to_s, purpose
+      assert_not_includes payload, "alice@example.com", purpose
+      assert_not_includes payload, alice.password_salt.last(10), purpose
+    end
+  end
+
   test "find_by_token_for works on a locked relation" do
     alice = users(:alice)
     token = alice.generate_token_for(:password_reset)

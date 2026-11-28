@@ -13,17 +13,27 @@ class User < ApplicationRecord
   # Signed tokens (generates_token_for): stateless, nothing stored. A token is
   # valid until it expires and while the values in its block are unchanged.
   #
+  # Signed, not encrypted: anyone holding a token can base64-decode its
+  # payload, and tokens travel in URLs (browser history, proxy logs). So the
+  # blocks return a keyed fingerprint (#token_fingerprint) instead of the
+  # values themselves; the payload shows only the user id.
+  #
   # Password reset: any password change (a reset included) changes the salt,
   # so a token works once, and an email change also invalidates it (the link
   # went to the old address).
   generates_token_for :password_reset, expires_in: PASSWORD_RESET_TOKEN_TTL do
-    [ password_salt.last(10), email ]
+    token_fingerprint(password_salt, email)
   end
 
   # Email verification: tied to the address it was sent to, and single-use
   # because verifying flips email_verified?.
   generates_token_for :email_verification, expires_in: EMAIL_VERIFICATION_TOKEN_TTL do
-    [ email, email_verified? ]
+    token_fingerprint(email, email_verified?)
+  end
+
+  # HMAC key for #token_fingerprint, derived from secret_key_base.
+  def self.token_fingerprint_key
+    @token_fingerprint_key ||= Rails.application.key_generator.generate_key("user token fingerprint", 32)
   end
 
   has_many :articles, dependent: :destroy
@@ -83,6 +93,12 @@ class User < ApplicationRecord
   end
 
   private
+    # The values a token depends on, as an opaque HMAC-SHA256: the token stays
+    # valid exactly while they are unchanged, without revealing them.
+    def token_fingerprint(*values)
+      OpenSSL::HMAC.hexdigest("SHA256", self.class.token_fingerprint_key, values.to_json)
+    end
+
     # Only for an existing user whose email changes, and not when the same
     # save sets email_verified_at itself.
     def clears_email_verification?
