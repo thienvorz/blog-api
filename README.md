@@ -489,6 +489,7 @@ with **O** require an allowed `Origin` header. Errors always look like
 | POST           | `/articles`                           | yes  | `article[title, body, status, cover_image]`; `body` is Markdown, 10–50,000 characters. Needs a verified email (else 403 `email_verification`) |
 | PATCH/PUT      | `/articles/:id`                       | yes  | Author only. Also `article[remove_cover_image]`              |
 | DELETE         | `/articles/:id`                       | yes  | Author only                                                  |
+| POST           | `/article_images`                     | yes  | Multipart `image` (JPEG/PNG/WebP, max 5 MB). 201 `{ url }` to put in a body as `![alt](url)` ([images in article bodies](#images-in-article-bodies)). Needs a verified email; 60/hour per user |
 | POST           | `/articles/:id/like`                  | yes  | Like ([likes](#likes)). Idempotent. 200 `{ liked: true, likes_count }` |
 | DELETE         | `/articles/:id/like`                  | yes  | Unlike. Idempotent. 200 `{ liked: false, likes_count }`      |
 | GET            | `/me/likes?article_ids=1,2,3`         | yes  | Which of these articles you have liked (max 100 ids). `{ liked_article_ids }` |
@@ -985,6 +986,55 @@ curl.exe -X PATCH http://localhost:3000/api/v1/me -H "Authorization: Bearer $TOK
   -F "user[avatar]=@test/fixtures/files/not_an_image.png;type=image/png"
 # 422 {"errors":{"avatar":["must be a JPEG, PNG or WebP image"]}}
 ```
+
+### Images in article bodies
+
+An article body can show images with ordinary Markdown, `![alt](url)`, where
+`url` comes from uploading the file first:
+
+1. `POST /api/v1/article_images` with the file in a multipart field named
+   `image` (no `article[...]` nesting). Same rules as every upload above: JPEG,
+   PNG or WebP detected from the bytes, at most 5 MB, a real file (422
+   `{ "errors": { "image": [...] } }` otherwise; a missing field is 400). It
+   needs a verified email (403 `email_verification`) and is limited to 60
+   uploads per hour per user (429).
+2. The response is `201 { "url": "/rails/active_storage/representations/proxy/<signed blob id>/<variant key>/image.jpg" }`:
+   a relative proxy path to a copy shrunk to fit 1600×1600 (never larger than
+   the original), like the cover image URLs. It doesn't expire, it never points
+   at R2 directly, and it works right away (for a preview before saving).
+3. Put the URL in the body and save the article as usual.
+
+When an article is created, or updated with a changed `body`, the API looks
+for these URLs anywhere in the body and **attaches every image that the
+article's author uploaded** to the article:
+
+- Attached images are **deleted with the article**. An image removed from the
+  body is deleted after that save, unless another article uses it too.
+- URLs of images the author didn't upload (another user's upload, an avatar,
+  a cover) are left in the body but never attached, so this article never
+  deletes them.
+- At most **20 different images** per body (counting every image URL of this
+  API in it). More is a 422 `{ "errors": { "body": [ "can contain at most 20 images" ] } }`.
+- The article JSON has no extra field: the images are only in the `body`.
+- `excerpt` never contains them: image syntax, alt text included, is removed.
+
+```powershell
+$IMG = (curl.exe -s -X POST http://localhost:3000/api/v1/article_images -H "Authorization: Bearer $TOKEN" `
+  -F "image=@test/fixtures/files/cover.jpg" | ConvertFrom-Json).url
+curl.exe -X POST http://localhost:3000/api/v1/articles -H "Authorization: Bearer $TOKEN" `
+  -F "article[title]=With a picture" `
+  -F "article[body]=Look at this: ![a cover]($IMG)"
+```
+
+### Known limitations
+
+- **Unused uploads stay in storage (R2) for good.** An image uploaded with
+  `POST /article_images` that never ends up in a saved body (the user removed
+  it before saving, or left the page) is never attached, so nothing deletes
+  it. There is no cleanup job yet. One would find them with
+  `ActiveStorage::Blob.unattached` (with a minimum age, say a day) and purge
+  them; the uploader's user id is in each blob's `custom_metadata["uploader"]`.
+- Images in comments aren't supported: comments are plain text.
 
 ## Image URLs and routing (`/rails/active_storage/*`)
 

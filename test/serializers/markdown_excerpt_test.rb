@@ -34,6 +34,24 @@ class MarkdownExcerptTest < ActiveSupport::TestCase
     assert_equal "Before middle after", excerpt(markdown)
   end
 
+  test "removes uploaded body images, their placeholder and <img> tags, leaving no image syntax" do
+    url = "/rails/active_storage/representations/proxy/eyJfcmFpbHMiOnsiZGF0YSI6NX19--0a1b/eyJfcmFpbHMiOnsiZGF0YSI6e319--2c3d/image.jpg"
+    markdown = <<~MD
+      Intro ![my holiday photo](#{url}) text.
+
+      ![with a title](#{url} "Title")
+      ![angle brackets](<#{url}>)
+      ![Uploading…]()
+      <img src="#{url}" alt="html image">
+
+      Outro.
+    MD
+
+    result = excerpt(markdown)
+    assert_equal "Intro text. Outro.", result
+    assert_no_match(/!\[|\]\(|<img|active_storage|holiday/, result)
+  end
+
   test "removes fenced code blocks with their content, and keeps inline code text" do
     markdown = <<~MD
       Use `rails new` first.

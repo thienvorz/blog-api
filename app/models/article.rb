@@ -23,11 +23,20 @@ class Article < ApplicationRecord
     detail: { resize_to_limit: [ 1600, 900 ] } # uncropped, for the article page
   }
 
+  # Images used in the body (see BodyImage): the author's own uploads whose
+  # URLs appear in it, kept in sync on every save that changes the body.
+  # dependent: :purge_later (the default) purges them with the article, and
+  # one dropped from the body is purged after that save. A blob still
+  # attached elsewhere survives: the attachments foreign key stops the purge.
+  has_many_attached :body_images
+
   # The body is raw Markdown, stored exactly as typed and never rendered here.
   BODY_LENGTH = 10..50_000
 
   validates :title, presence: true
   validates :body, presence: true, length: { minimum: BODY_LENGTH.min, maximum: BODY_LENGTH.max }
+  validate :body_images_within_limit, if: :body_images_need_sync?
+  before_save :attach_body_images, if: :body_images_need_sync?
 
   # The URL slug, made from the title by Slugger ("hoc-rails-co-ban"). Only for
   # display: articles are found by id, so it is not unique. It follows the
@@ -138,5 +147,23 @@ class Article < ApplicationRecord
   private
     def assign_slug
       self.slug = Slugger.call(title)
+    end
+
+    def body_images_need_sync?
+      new_record? || will_save_change_to_body?
+    end
+
+    # Counts every distinct Active Storage image in the body, the author's own
+    # uploads or not, since the frontend displays all of them.
+    def body_images_within_limit
+      return if BodyImage.blob_ids(body).size <= BodyImage::MAX_PER_ARTICLE
+
+      errors.add(:body, "can contain at most #{BodyImage::MAX_PER_ARTICLE} images")
+    end
+
+    def attach_body_images
+      blobs = BodyImage.uploaded_blobs(BodyImage.blob_ids(body), user_id)
+      current_ids = new_record? ? [] : body_images_blobs.ids
+      self.body_images = blobs unless blobs.map(&:id).sort == current_ids.sort
     end
 end

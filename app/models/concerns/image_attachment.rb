@@ -15,6 +15,9 @@ module ImageAttachment
 
   SIGNATURE_LENGTH = 12
 
+  INVALID_TYPE_MESSAGE = "must be a JPEG, PNG or WebP image"
+  TOO_LARGE_MESSAGE = "must be 5 MB or smaller"
+
   class_methods do
     def has_one_attached_image(name, variants:)
       has_one_attached name do |attachable|
@@ -38,6 +41,17 @@ module ImageAttachment
     end
   end
 
+  # The checks every upload gets, for code that stores a file without an
+  # attachment (ArticleImagesController): the detected content type (nil when
+  # not allowed) and the error messages, empty when the file is acceptable.
+  def self.check_upload(head, byte_size)
+    content_type = detect_content_type(head)
+    errors = []
+    errors << INVALID_TYPE_MESSAGE unless content_type
+    errors << TOO_LARGE_MESSAGE if byte_size.to_i > MAX_BYTE_SIZE
+    [ content_type, errors ]
+  end
+
   private
     # Only validates a newly assigned file; removing an image or saving other
     # attributes leaves the current attachment alone.
@@ -46,14 +60,10 @@ module ImageAttachment
       return unless change.is_a?(ActiveStorage::Attached::Changes::CreateOne)
 
       blob = change.blob
-      if (content_type = ImageAttachment.detect_content_type(read_upload_signature(change)))
-        # Store (and later serve) the detected type, not the declared one.
-        blob.content_type = content_type if blob.new_record?
-      else
-        errors.add(name, "must be a JPEG, PNG or WebP image")
-      end
-
-      errors.add(name, "must be 5 MB or smaller") if blob.byte_size.to_i > MAX_BYTE_SIZE
+      content_type, messages = ImageAttachment.check_upload(read_upload_signature(change), blob.byte_size)
+      # Store (and later serve) the detected type, not the declared one.
+      blob.content_type = content_type if content_type && blob.new_record?
+      messages.each { |message| errors.add(name, message) }
     end
 
     def read_upload_signature(change)

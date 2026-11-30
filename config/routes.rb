@@ -43,6 +43,10 @@ Rails.application.routes.draw do
       # Public profiles, looked up case-insensitively by username.
       get "users/:username", to: "users#show", as: :user
 
+      # Images for article bodies, uploaded before the article is saved;
+      # returns the URL to put in the Markdown (see BodyImage).
+      post "article_images", to: "article_images#create", as: :article_images
+
       resources :articles, only: %i[index show create update destroy] do
         resources :comments, only: %i[index create update destroy]
         # Singular: each user has at most one like per article, so the URL
