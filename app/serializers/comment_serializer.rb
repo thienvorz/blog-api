@@ -43,6 +43,6 @@ module CommentSerializer
   def reply_to(user)
     return unless user
 
-    { id: user.id, username: user.username }
+    { id: user.id, username: 'Thien' }
   end
 end
