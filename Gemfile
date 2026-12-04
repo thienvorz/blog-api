@@ -17,7 +17,7 @@ gem "puma", ">= 5.0"
 gem "bcrypt", "~> 3.1.7"
 
 # Signs and verifies the short-lived JWT access tokens (HS256 only, see AccessToken)
-gem "jwt", "~> 3.1"
+gem "jwt", "~> 3.3"
 
 # Windows does not include zoneinfo files, so bundle the tzinfo-data gem
 gem "tzinfo-data", platforms: %i[ windows jruby ]
