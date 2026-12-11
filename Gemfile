@@ -7,7 +7,7 @@ gem "rails", "~> 8.1.4", ">= 8.1.4.1"
 # it would need libffi-dev to compile, and nothing there uses it.
 gem "fiddle", platforms: %i[ windows ]
 # Use pg as the database for Active Record
-gem "pg", "~> 1.1"
+gem "pg", "~> 1.7"
 # Full-text search scopes over PostgreSQL tsvector/tsquery (Article.search)
 gem "pg_search", "~> 2.4"
 # Use the Puma web server [https://github.com/puma/puma]
